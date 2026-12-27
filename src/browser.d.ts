@@ -140,6 +140,15 @@ export const physicsWorkerProfileNames: readonly PhysicsWorkerProfile[];
 export function getPhysicsWorkerManifest(
   profile?: PhysicsWorkerProfile
 ): PhysicsWorkerManifest;
+export const physicsSimulationPlans: Readonly<
+  Record<
+    PhysicsWorkerProfile,
+    Pick<
+      PhysicsSimulationPlan,
+      "description" | "snapshotStageId" | "secondarySimulationStageIds" | "stages"
+    >
+  >
+>;
 export function createPhysicsSimulationPlan(
   profile?: PhysicsWorkerProfile
 ): PhysicsSimulationPlan;

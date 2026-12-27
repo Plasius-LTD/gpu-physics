@@ -1,3 +1,4 @@
+import "./simulation-plans.js";
 import { sweepSphereAabb, integrateKinematic, type CollisionSweepHit, type KinematicState } from "@plasius/gpu-physics/collision";
 import { intersectAabbs } from "@plasius/gpu-physics/browser";
 import { intersectSpheres, type CollisionVector3 } from "@plasius/gpu-physics";

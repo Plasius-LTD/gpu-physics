@@ -161,6 +161,7 @@ export const physicsWorkerProfileNames: readonly PhysicsWorkerProfile[];
 export function getPhysicsWorkerManifest(
   profile?: PhysicsWorkerProfile
 ): PhysicsWorkerManifest;
+export { physicsSimulationPlans } from "./browser.js";
 export function createPhysicsSimulationPlan(
   profile?: PhysicsWorkerProfile
 ): PhysicsSimulationPlan;
