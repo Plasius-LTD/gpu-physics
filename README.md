@@ -10,6 +10,45 @@
 
 Framework-ready physics bridge package for Plasius GPU migration paths.
 
+## WebGPU qualification scenes
+
+Use the opt-in `@plasius/gpu-physics/scenes` entry in a secure WebGPU context.
+The candidate is available from a local pack of this branch. The previous
+registry release does not contain this entry.
+
+```js
+import { openPhysicsScene, verifyPhysicsScenes } from "@plasius/gpu-physics/scenes";
+
+const session = await openPhysicsScene("crash", { speed: 10, belt: false });
+try {
+  console.log(session.adapter, session.scene, session.initial);
+  const frame = await session.step(5);
+  console.log(frame.ticks, frame.metrics, frame.fragments);
+} finally {
+  session.dispose();
+}
+
+const report = await verifyPhysicsScenes({ full: true });
+console.table(report.tests);
+```
+
+Choose `closed`, `open` or `no-contacts` for 200 spheres with an unsigned
+32-bit seed (default 47019). The last choice disables pair resolution in a
+closed chamber. For `crash`, speed is 7–13 m/s and independent `mountScale`
+and `materialScale` each range from 0.75 to 1.5 (default 1). The restraint
+is optional. Each session owns its device. Await one batch of 1–120 ticks at
+a time, each tick lasting 1/120 s. Missing WebGPU, invalid readback or a batch
+that fails to advance rejects. Reopen after a device or execution failure.
+
+Use `full: false` for isolated checks. The default full proof additionally
+samples both ten-second chambers and the four-second C5 crash. Optional
+synchronous callbacks `onFrame(frame, scene)` and `onProgress(sample)` receive
+the default crash trajectory including the initial state. A replay can draw
+`frame.bodies`, `frame.edgeStates` and `frame.fragments.free` (a Set) directly.
+This is an axis-aligned, position-based test model with sampled bounds. It
+does not certify general continuous collision detection, calibrated angular
+inertia, physical GPU performance or authoritative PVOX behavior.
+
 ## Portable collision queries
 
 Use `@plasius/gpu-physics/collision` for pure CPU geometry in Node or a browser,

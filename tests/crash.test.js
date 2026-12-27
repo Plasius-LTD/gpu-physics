@@ -1,0 +1,220 @@
+import { openPhysicsScene, verifyPhysicsScenes } from "../src/scenes.js";
+import test from "node:test";
+import assert from "node:assert/strict";
+import { makeScene, initial, audit } from "../src/scenes/crash.js";
+import { GPUCrash, connect } from "../src/scenes/crash-gpu.js";
+import { proof, assessCrash } from "../src/scenes/crash-proof.js";
+
+test("C5 default reset has the complete unrestrained rig and dormant children", () => {
+  const scene = makeScene();
+  const state = initial(scene);
+  assert.equal(scene.speed, 10);
+  assert.equal(scene.belt, false);
+  assert.equal(state.bodies.length, 338);
+  assert.equal(state.edgeStates.length, 1021);
+  assert.equal(scene.subdivision.length, 12);
+  for (const { children } of scene.subdivision) {
+    assert.equal(children.length, 8);
+    assert.ok(children.every((id) => state.bodies[id].group === 0));
+  }
+  const before = audit(scene, state);
+  assert.equal(before.finite, true);
+  assert.equal(before.cabinEscape, 0);
+  assert.equal(before.microFragments, 0);
+  assert.equal(before.detachedIntactPanels, 0);
+  assert.equal(Object.keys(before.jointAngles).length, 9);
+  state.bodies[scene.dummy[0]].p[0] += 10;
+  assert.ok(audit(scene, state).cabinEscape > 1);
+  assert.notDeepEqual(state.bodies[scene.dummy[0]].p, scene.particles[scene.dummy[0]].p);
+  state.edgeStates[0][1] = NaN;
+  assert.equal(audit(scene, state).finite, false);
+});
+
+test("C5 thresholds reject a missing or invalid frame, contact or fracture", () => {
+  const scene = makeScene();
+  const baseline = audit(scene, initial(scene));
+  // Boundary tests for the numerical predicate only. No simulated GPU results.
+  const frames = Array.from({ length: 97 }, (_, i) => ({ ...baseline, ticks: i * 5 }));
+  Object.assign(frames.at(-1), { barrierHits: 1, debrisObjectHits: 1 });
+  Object.assign(frames[35], { microFragments: 8, detachedIntactPanels: 1 });
+  assert.equal(assessCrash(frames).pass, true);
+  assert.equal(assessCrash(frames.slice(1)).pass, false);
+  for (const [field, value] of Object.entries({
+    cabinEscape: 0.005,
+    cabinPenetration: 0.04,
+    limbPenetration: 0.04,
+    maxJointError: 0.15,
+    torsoStrain: 0.04,
+    angleViolation: 8,
+    hingeViolation: 0.12,
+    finite: false,
+    microFragments: 0,
+    detachedIntactPanels: 0,
+    ticks: 176,
+  })) {
+    const altered = frames.with(35, { ...frames[35], [field]: value });
+    assert.equal(assessCrash(altered).pass, false, field);
+  }
+  for (const field of ["barrierHits", "debrisObjectHits"]) {
+    assert.equal(assessCrash(frames.with(-1, { ...frames.at(-1), [field]: 0 })).pass, false, field);
+  }
+});
+
+test("WebGPU absence and unavailable adapter reject cleanly", async (t) => {
+  setGlobal(t, "navigator", {});
+  await assert.rejects(connect(), /WebGPU/);
+  navigator.gpu = { requestAdapter: async () => null };
+  await assert.rejects(connect(), /adapter/);
+});
+
+function setGlobal(t, key, value) {
+  const prev = Object.getOwnPropertyDescriptor(globalThis, key);
+  Object.defineProperty(globalThis, key, { configurable: true, value });
+  t.after(() => {
+    if (prev) Object.defineProperty(globalThis, key, prev);
+    else delete globalThis[key];
+  });
+}
+
+// A no-op command recorder exercises resource cleanup and must never
+// qualify as a successful GPU proof. No integration occurs in this test.
+function noOpDevice(t) {
+  setGlobal(t, "GPUBufferUsage", { STORAGE: 1, COPY_DST: 2, COPY_SRC: 4, UNIFORM: 8, MAP_READ: 16 });
+  setGlobal(t, "GPUMapMode", { READ: 1 });
+  const buffers = [];
+  let dispatches = 0;
+  const pass = {
+    setPipeline() {},
+    setBindGroup() {},
+    dispatchWorkgroups() {
+      dispatches++;
+    },
+    end() {},
+  };
+  const device = {
+    destructions: 0,
+    destroy() {
+      this.destructions++;
+    },
+    createShaderModule() {
+      return { getCompilationInfo: async () => ({ messages: [] }) };
+    },
+    createBindGroupLayout() {},
+    createPipelineLayout() {},
+    async createComputePipelineAsync({ compute }) {
+      return compute.entryPoint;
+    },
+    queue: { writeBuffer() {}, submit() {} },
+    createBuffer({ size }) {
+      const b = {
+        destroyed: false,
+        destroy() {
+          this.destroyed = true;
+        },
+        async mapAsync() {},
+        getMappedRange() {
+          return new ArrayBuffer(size);
+        },
+        unmap() {},
+      };
+      buffers.push(b);
+      return b;
+    },
+    createBindGroup() {},
+    pushErrorScope() {},
+    async popErrorScope() {
+      return null;
+    },
+    createCommandEncoder() {
+      return {
+        beginComputePass() {
+          return pass;
+        },
+        copyBufferToBuffer() {},
+        finish() {},
+      };
+    },
+  };
+  setGlobal(t, "GPUShaderStage", { COMPUTE: 4 });
+  setGlobal(t, "navigator", {
+    gpu: { requestAdapter: async () => ({ requestDevice: async () => device }) },
+  });
+  return { device, buffers, pipes: {}, dispatchCount: () => dispatches };
+}
+
+test("No-op dispatch fails the very first distance fixture and frees every buffer", async (t) => {
+  const conn = noOpDevice(t);
+  await assert.rejects(proof(conn, { full: false }), /Rigid-distance fixture/);
+  assert.ok(conn.dispatchCount() > 0);
+  assert.ok(conn.buffers.length > 0 && conn.buffers.every((b) => b.destroyed));
+});
+
+test("C5 bounds requests and releases buffers even when setup or readback fails", async (t) => {
+  const conn = noOpDevice(t);
+  const scene = makeScene();
+  assert.throws(() => new GPUCrash(conn, { ...scene, coreIds: [0] }), /noncoplanar/);
+  assert.ok(conn.buffers.every((b) => b.destroyed));
+  const solver = new GPUCrash(conn, scene);
+  try {
+    for (const n of [0, 1.25, 721]) await assert.rejects(solver.run(n), /tick request/);
+    assert.equal(conn.dispatchCount(), 0);
+    conn.device.popErrorScope = async () => ({ message: "invalid frame" });
+    const pending = solver.run(5);
+    await assert.rejects(solver.run(1), /concurrent/);
+    await assert.rejects(pending, /invalid frame/);
+    assert.equal(conn.dispatchCount(), 420);
+  } finally {
+    solver.destroy();
+  }
+  assert.ok(conn.buffers.every((b) => b.destroyed));
+  await assert.rejects(solver.run(1), /disposed/);
+});
+
+for (const id of ["closed", "crash"]) {
+  test(`${id} session rejects invalid or concurrent steps and disposes after zero readback`, async (t) => {
+    const conn = noOpDevice(t);
+    const session = await openPhysicsScene(id);
+    assert.equal(session.id, id);
+    const { initial } = session;
+    assert.equal(initial.ticks, 0);
+    assert.equal(initial.dispatches, 0);
+    assert.equal(initial.metrics.finite, true);
+    if (id === "closed") {
+      assert.equal(initial.balls.length, 200);
+      assert.equal(initial.open, false);
+    } else {
+      assert.equal(initial.bodies.length, 338);
+      assert.equal(initial.metrics.microFragments, 0);
+    }
+    for (const ticks of [0, -1, 1.5, 121, NaN]) await assert.rejects(session.step(ticks), RangeError);
+    assert.equal(conn.dispatchCount(), 0);
+    const pending = session.step();
+    await assert.rejects(session.step(), /busy/);
+    await assert.rejects(pending, /readback did not advance/);
+    assert.equal(conn.dispatchCount(), id === "crash" ? 84 : 6);
+    assert.ok(conn.buffers.length > 0 && conn.buffers.every((b) => b.destroyed));
+    assert.equal(conn.device.destructions, 1);
+    await assert.rejects(session.step(), /disposed/);
+    session.dispose();
+    assert.equal(conn.device.destructions, 1);
+  });
+  test(`${id} shader compilation failure rejects before allocating buffers and destroys device`, async (t) => {
+    const conn = noOpDevice(t);
+    conn.device.createShaderModule = () => ({
+      getCompilationInfo: async () => ({
+        messages: [{ type: "error", message: "fixture shader error" }],
+      }),
+    });
+    await assert.rejects(openPhysicsScene(id), /fixture shader error/);
+    assert.equal(conn.buffers.length, 0);
+    assert.equal(conn.device.destructions, 1);
+  });
+}
+
+test("public verification rejects a zero sphere readback even after dispatch", async (t) => {
+  const conn = noOpDevice(t);
+  await assert.rejects(verifyPhysicsScenes(), /Sphere velocity mismatch/);
+  assert.equal(conn.dispatchCount(), 6);
+  assert.ok(conn.buffers.length > 0 && conn.buffers.every((b) => b.destroyed));
+  assert.equal(conn.device.destructions, 1);
+});

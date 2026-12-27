@@ -1,0 +1,208 @@
+/** Fixed simulation step in seconds. */
+export const STEP: number;
+export type ChamberId = "open" | "closed" | "no-contacts";
+export type SceneId = ChamberId | "crash";
+export type Vec3 = [number, number, number];
+export interface AdapterDetails {
+  vendor: string;
+  architecture: string;
+  description: string;
+  device: string;
+  isFallbackAdapter: boolean | null;
+}
+interface Snapshot {
+  ticks: number;
+  dispatches: number;
+}
+interface Particle {
+  p: Vec3;
+  v: Vec3;
+  r: number;
+}
+export interface Ball extends Particle {
+  id: number;
+  escaped: boolean;
+  flash: number;
+}
+export interface ChamberState extends Snapshot {
+  balls: Ball[];
+  open: boolean;
+  collisionDispatches: number;
+  pairHits: number;
+  wallHits: number;
+  floorHits: number;
+  escapes: number;
+  metrics: {
+    finite: boolean;
+    maxOverlap: number;
+    minY: number;
+    maxSpeed: number;
+    outside: number;
+  };
+}
+export interface ChamberScene {
+  arena: { x: number; z: number; h: number };
+  floor: number;
+  radius: number;
+}
+export interface CrashOptions {
+  speed?: number;
+  belt?: boolean;
+  mountScale?: number;
+  materialScale?: number;
+}
+export interface CrashScene extends Required<CrashOptions> {
+  barrier: { lo: Vec3; hi: Vec3 };
+  cabin: {
+    rear: number;
+    front: number;
+    left: number;
+    right: number;
+    floor: number;
+    roof: number;
+    axisX: [number, number];
+    axisZ: [number, number];
+  };
+  particles: (Particle & {
+    group: number;
+    m: number;
+    shape: number;
+    floor: number;
+    elastic: number;
+    material?: string;
+    parent?: number;
+  })[];
+  bonds: {
+    a: number;
+    b: number;
+    kind: number;
+    rest: number;
+    k: number;
+    limit: number;
+    capsuleRadius: number;
+  }[];
+  angles: {
+    name: string;
+    ids: Vec3;
+    min: number;
+    max: number;
+    restCos: number;
+    loCos: number;
+    hiCos: number;
+    spring: number;
+  }[];
+  hinges: {
+    name: string;
+    ids: number[];
+    rest: number;
+    lo: number;
+    hi: number;
+  }[];
+  nodes: Record<string, number>;
+  dummyLinks: Vec3[];
+  subdivision: { parent: number; threshold: number; children: number[] }[];
+  panels: number[][];
+  floorGrid: number[][];
+  faces: unknown[];
+  wheels: number[];
+  dummy: number[];
+  fragments: number[];
+  props: number[];
+  car: number[];
+  voxels: number[];
+  floorIds: number[];
+  frontIds: number[];
+  referenceIds: number[];
+  coreIds: number[];
+  torsoIds: number[];
+  microIds: number[];
+}
+export interface CrashFrame extends Snapshot {
+  bodies: (Particle & {
+    invMass: number;
+    group: number;
+    flags: number;
+    shape: number;
+    floor: number;
+    hits: number[];
+    measure: number[];
+  })[];
+  edgeStates: [number, number, number, number][];
+}
+export interface CrashMetrics {
+  finite: boolean;
+  jointAngles: Record<string, number>;
+  activeBodies: number;
+  activeDebris: number;
+  angleViolation: number;
+  barrierHits: number;
+  broken: number;
+  cabinContacts: number;
+  cabinEscape: number;
+  cabinPenetration: number;
+  carSpeed: number;
+  coreMaxStrain: number;
+  coreRmsStrain: number;
+  crumpled: number;
+  crushDistance: number;
+  debrisFloorHits: number;
+  debrisObjectHits: number;
+  detachedChunks: number;
+  detachedIntactPanels: number;
+  floorHits: number;
+  floorSupports: number;
+  fragmentsFree: number;
+  hingeViolation: number;
+  limbPenetration: number;
+  looseVoxels: number;
+  materialFailures: number;
+  maxAngleDeflection: number;
+  maxBelowFloor: number;
+  maxDebrisSpeed: number;
+  maxFloorOverlap: number;
+  maxJointError: number;
+  microFragments: number;
+  mountFailures: number;
+  pairHits: number;
+  propDisplacement: number;
+  sampledBelowFloor: number;
+  sampledEnvelopeBelow: number;
+  sampledFloorOverlap: number;
+  subdividedParents: number;
+  torsoStrain: number;
+}
+export interface CrashState extends CrashFrame {
+  metrics: CrashMetrics;
+  fragments: {
+    parts: { ids: number[]; attached: boolean }[];
+    free: Set<number>;
+    chunks: number;
+    singles: number;
+    detachedIntactPanels: number;
+  };
+}
+export interface PhysicsSession<I extends SceneId> {
+  readonly id: I;
+  readonly adapter: AdapterDetails;
+  readonly scene: I extends "crash" ? CrashScene : ChamberScene;
+  readonly initial: I extends "crash" ? CrashState : ChamberState;
+  /** Advance 1–120 fixed ticks. Await before issuing more work. */
+  step(ticks?: number): Promise<I extends "crash" ? CrashState : ChamberState>;
+  dispose(): void;
+}
+export function openPhysicsScene<I extends SceneId>(
+  id: I,
+  options?: I extends "crash" ? CrashOptions : { seed?: number },
+): Promise<PhysicsSession<I>>;
+export interface PhysicsReport {
+  pass: boolean;
+  adapter: AdapterDetails;
+  chamberAdapter: AdapterDetails;
+  tests: { case: string; pass: boolean; [metric: string]: unknown }[];
+  samples: (CrashMetrics & Snapshot)[];
+}
+export function verifyPhysicsScenes(options?: {
+  full?: boolean;
+  onFrame?: (frame: CrashState, scene: CrashScene) => void;
+  onProgress?: (sample: CrashMetrics & Snapshot) => void;
+}): Promise<PhysicsReport>;

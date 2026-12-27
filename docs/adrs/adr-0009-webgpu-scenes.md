@@ -1,0 +1,26 @@
+# ADR-0009 — Package-owned WebGPU qualification scenes
+
+- Proposed for Task #48, Story #2736, Feature #2735
+- Scope limited to reproducible local qualification
+
+The existing collision subpath answers portable geometry queries. The bridge and
+browser scheduling APIs do not advance these scenes. Calling those helpers or
+moving a viewer's own model would leave the installed GPU path untested.
+
+Isolate the supplied fixed-size chamber and C5 kernels behind an opt-in scenes
+export. Keep their distinct storage layouts and constraint passes. Share a
+bounded session interface, explicit resource lifetime and fail-closed proof
+contract. Importing the other entries must not require WebGPU or React changes.
+The GPU advances the model. Host code builds geometry, submits commands, measures
+results and classifies disconnections from mapped edge data. Rendering may select
+views and replay returned frames. It cannot supply contacts or advance a solver.
+
+Pair positive results with omitted-pass controls and check physical quantities
+as well as dispatches. Report adapter details separately for both devices.
+Use sampled tolerances across adapters. Identical software readbacks on one
+machine do not establish deterministic agreement on other hardware.
+
+The tradeoff is a second purpose-built kernel layout and substantial dispatch
+cost for C5. No authoritative world, networking, PVOX, safety or general rigid
+body contract changes. Roll back by removing the opt-in import and retaining
+the previous downstream pin. See the [qualification design](../design/scenes.md).
