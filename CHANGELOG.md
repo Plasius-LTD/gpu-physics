@@ -15,6 +15,20 @@
   - (placeholder)
 
 - **Fixed**
+  - (placeholder)
+
+- **Security**
+  - (placeholder)
+
+## [0.1.20] - 2026-12-27
+
+- **Added**
+  - (placeholder)
+
+- **Changed**
+  - (placeholder)
+
+- **Fixed**
   - Declared the existing read-only `physicsSimulationPlans` catalog in the
     root and browser TypeScript entry points.
 
@@ -297,3 +311,4 @@
 [0.1.17]: https://github.com/Plasius-LTD/gpu-physics/releases/tag/v0.1.17
 [0.1.18]: https://github.com/Plasius-LTD/gpu-physics/releases/tag/v0.1.18
 [0.1.19]: https://github.com/Plasius-LTD/gpu-physics/releases/tag/v0.1.19
+[0.1.20]: https://github.com/Plasius-LTD/gpu-physics/releases/tag/v0.1.20
