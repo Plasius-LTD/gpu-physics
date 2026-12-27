@@ -177,9 +177,11 @@ console.log(snapshot.stability);
 console.log(cinematicContract.secondarySimulationStageIds);
 ```
 
-`physicsSimulationPlans` exposes the docs-first per-profile scene-preparation
-ordering contract directly, while `createPhysicsSimulationPlan(...)` returns the
-same normalized shape for a selected profile at runtime.
+Both `@plasius/gpu-physics` and `@plasius/gpu-physics/browser` export the
+read-only `physicsSimulationPlans` catalog. Each profile (`gameplay` or
+`cinematic`) exposes `description`, `snapshotStageId`,
+`secondarySimulationStageIds` and `stages`. Use `createPhysicsSimulationPlan`
+when you also need `profile`, `stageOrder` or `snapshotStability`.
 
 ## Exports
 

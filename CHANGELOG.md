@@ -15,7 +15,8 @@
   - (placeholder)
 
 - **Fixed**
-  - (placeholder)
+  - Declared the existing read-only `physicsSimulationPlans` catalog in the
+    root and browser TypeScript entry points.
 
 - **Security**
   - (placeholder)
