@@ -148,8 +148,9 @@ export function observeFragments(mesh, samples, final, row) {
   if (!row.releaseSubstep && !mesh.fragments.transfer) return;
   const report = mesh.fragments,
     size = mesh.cells.length * 32,
-    extra = mesh.rig.cabin.clipped ? 4 : 2,
-    span = size + extra + (report.transfer ? 64 : 0);
+    maskWords = mesh.rack ? 2 * (mesh.rack.count + 2) : 0,
+    extra = mesh.rig.cabin.clipped ? 4 + maskWords : 2,
+    span = size + extra + (report.transfer ? mesh.balls.length : 0);
   for (let j = 0; j < 32; j++) {
     const step = (row.ticks - 2) * 16 + j + 1;
 
@@ -168,6 +169,9 @@ export function observeFragments(mesh, samples, final, row) {
         after,
         mesh.priorBalls ?? mesh.balls,
         b,
+        maskWords
+          ? samples.subarray(offset + size + 4, offset + size + extra)
+          : undefined,
       );
       mesh.priorBalls = b.slice();
     }
@@ -177,7 +181,7 @@ export function observeFragments(mesh, samples, final, row) {
         mesh,
         before,
         step,
-        extra === 4
+        extra >= 4
           ? new Uint32Array(
               samples.buffer,
               samples.byteOffset + 4 * (offset + size + 3),

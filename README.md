@@ -483,3 +483,16 @@ package checks each live octant against the secondary sphere before
 reading the next state. The first closing prediction must agree with
 the first witnessed impact. Inspect `forecast.first` and the transfer
 residuals. The child-288 regression above remains independently enforced.
+
+### Shared impact yard
+
+From the opt-in `@plasius/gpu-physics/scenes` entry, call
+`captureC5SharedWorld({layout:"rack"})` for six additional rolling bodies
+or use `"dense"` for fifteen. The car, belted rig, fracture octet, original
+sphere pair and all targets interact in one world. The reference is
+`captureC5ClippedStrike()`. Use `reference:true` for exhaustive comparisons,
+`verifyC5MissingContact()` for the omitted-pair control and
+`benchmarkC5SharedWorld({layout:"dense"})` for audited grid timing.
+Inspect `audit.world.pairs` for the first contact and cumulative impulse of
+each sphere pair and each cell-to-target pair. See the
+[fixture protocol](docs/design/shared-world.md) for units and limitations.

@@ -1,4 +1,5 @@
 import {
+  captureC5SharedWorld, benchmarkC5SharedWorld, verifyC5MissingContact,
   verifyC5ClippedStrike, captureC5ClippedStrike, benchmarkC5ClippedStrike,
   verifyC5ClippedContacts,
   openPhysicsScene,
@@ -80,3 +81,8 @@ void captureC5ClippedStrike({reference:true}).then(r=>r.audit.forecast.sphereOnl
 void benchmarkC5ClippedStrike().then(r=>r.audit.forecast.checks);
 // @ts-expect-error the clipped case has a fixed law
 void verifyC5ClippedStrike({response:"original"});
+void captureC5SharedWorld({layout:"dense",reference:true}).then(r=>r.audit.world.rigidPairCount);
+void benchmarkC5SharedWorld({layout:"rack"}).then(r=>r.work.activeCells);
+void verifyC5MissingContact().then(r=>r.step);
+// @ts-expect-error independent copies do not define a shared world
+void captureC5SharedWorld({replicas:8});

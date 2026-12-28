@@ -1,3 +1,4 @@
+import { rackAdvance, rackShader } from "./rack.js";
 import { interiorBall } from "./fragment-contact.js";
 import { partitions } from "./cabin-partitions.js";
 import { releaseShader, contactShader, gatherShader } from "./cabin.js";
@@ -172,7 +173,7 @@ ${
  return b;
 }
 
-${rig ? neckShader(rig) : ""}${rig?.cabin ? contactShader(rig.cabin) : ""}${
+${rig?.cabin?.rack ? rackShader(rig.cabin.rack) : ""}${rig ? neckShader(rig) : ""}${rig?.cabin ? contactShader(rig.cabin) : ""}${
   rig?.cabin?.partitioned
     ? partitions(rig.cabin.grid)
     : `// One frozen read per endpoint, then reduce only the impulses on each sphere.
@@ -195,7 +196,7 @@ ${rig?.cabin ? " if(i<u.cells){kick[i]=vec4f(0);}" : ""} if(i<u.cells${rig?.cabi
   depths[i]=vec2f(ca.w,cb.w);
   ca.w=select(0.,1.,dot(ca.xyz,ca.xyz)>0.);
   cb.w=select(0.,1.,dot(cb.xyz,cb.xyz)>0.);
-  kick[i]=ca+cb;${rig?.cabin ? "kick[i]+=vec4f(localContacts(i),0.);" : ""}${rig ? "kick[i]+=vec4f(neckImpulse(i),0);" : ""}
+  kick[i]=ca+cb;${rig?.cabin?.rack ? "kick[i]+=rackContact(i,p,v);" : ""}${rig?.cabin ? "kick[i]+=vec4f(localContacts(i),0.);" : ""}${rig ? "kick[i]+=vec4f(neckImpulse(i),0);" : ""}
  }
 ${rig?.cabin ? gatherShader + (rig.cabin.clipped ? "if(i==0u){ledger[99].y=bitcast<f32>(0x30000000u|atomicLoad(&pairBits));}" : "") : ""} primary[i]=ca;secondary[i]=cb;
  storageBarrier();
@@ -215,10 +216,13 @@ ${
   }
  }
 ${
-  legacy
-    ? ` if(i==0u){
+  rig?.cabin?.rack
+    ? " }" + rackAdvance(rig.cabin.fused)
+    : `${
+        legacy
+          ? ` if(i==0u){
   let pair=`
-    : ` }
+          : ` }
 ${rig?.cabin?.dual ? " workgroupBarrier();\n if(i<2u){" : " if(i==0u){"}
   let slot=u32(state[0].v.w)%32u;
 ${
@@ -233,7 +237,7 @@ ${
     : ""
 }  ${rig?.cabin?.dual ? "if(i==0u){" : ""}ledger[64u+slot]=vec2f(select(0.,1.,needed),1.);${rig?.cabin?.dual ? "}" : ""}
   let pair=`
-}collide(a.p,a.v,b);
+      }collide(a.p,a.v,b);
 ${
   rig?.cabin?.dual
     ? `  var old=a;var total=primary[0];var impulse=vec4f(-pair.xyz,pair.w);
@@ -252,6 +256,7 @@ ${
  advance(vec3u(i,0u,0u));`
      : ""
  }
+}`
 }
 `
 }`;
@@ -273,10 +278,15 @@ export function auditRigid(
   ticks,
   ledger,
   strike = false,
+  extra = 0,
 ) {
   let energy = 0;
   const fields = {};
-  for (const [index, name] of ["primary", "secondary"].entries()) {
+  let pairs = 0,
+    active = 0,
+    peak = 0;
+  for (let index = 0; index < 2 + extra; index++) {
+    const name = index === 0 ? "primary" : "secondary";
     const b = data.subarray(index * 32, index * 32 + 32);
     const r = b[3],
       m = b[7],
@@ -294,7 +304,9 @@ export function auditRigid(
     if (ledger) {
       // Reconstruct r cross J independently in double precision, over the
       // mapped replay only. The resident final bytes must match that replay.
-      for (let j = 64 + index * 64; j < 128 + index * 64; j += 2) {
+      const start =
+        64 + 32 * extra + (index < 2 ? index * 64 : 248 + 64 * (index - 2));
+      for (let j = start; j < start + 64; j += 2) {
         ledger.sum[index * 3] -= r * data[j + 1];
         ledger.sum[index * 3 + 2] += r * data[j];
       }
@@ -311,9 +323,13 @@ export function auditRigid(
       momentum[k] += m * b[4 + k] - b[16 + k];
       energy += 0.5 * (m * b[4 + k] ** 2 + inertia * b[8 + k] ** 2);
     }
-    fields[name + "TorqueError"] = worst;
+    if (index < 2) fields[name + "TorqueError"] = worst;
     energy += 9.81 * m * (b[1] - r);
     witness -= b[20];
+    pairs += b[21];
+    peak = Math.max(peak, b[22]);
+    if (b[11] > 0) active++;
+    if (index >= 2) continue;
     if (miss && (b[11] || b[20] || b[21] || b[23]))
       throw Error("Unexpected transfer");
     if (
@@ -344,7 +360,13 @@ export function auditRigid(
     ])
       fields[name + field] = b[i];
   }
-  if (witness !== 0 || data[21] !== data[53])
+  if (extra)
+    Object.assign(fields, {
+      rigidPairs: pairs / 2,
+      awakened: active,
+      rigidDepth: peak,
+    });
+  if (witness !== 0 || (extra ? pairs % 2 !== 0 : data[21] !== data[53]))
     throw Error("Nonreciprocal rigid transfer");
   return { energy, fields };
 }

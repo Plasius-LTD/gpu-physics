@@ -7,8 +7,11 @@ export function gridShader(code, mesh) {
     state: ["State", mesh.cells.length],
     response: ["Response", mesh.edges],
     pose: ["vec4f", 1],
-    balls: ["Ball", 2],
-    ledger: ["vec2f", 124],
+    balls: ["Ball", 2 + (mesh.rack?.count ?? 0)],
+    ledger: [
+      "vec2f",
+      124 + (mesh.rack ? 32 * mesh.rack.count + mesh.rack.count + 2 : 0),
+    ],
   };
   for (const [name, [type, n]] of Object.entries(layout)) {
     const declaration = name + ":array<" + type + ">;";

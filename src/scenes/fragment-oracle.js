@@ -43,7 +43,7 @@ function cell(c, a, i, shift) {
     m: f(c.m),
   };
 }
-export function transferOracle(mesh, step, state, next, old, b) {
+export function transferOracle(mesh, step, state, next, old, b, mask) {
   const {
     cells,
     rig: {
@@ -100,6 +100,9 @@ export function transferOracle(mesh, step, state, next, old, b) {
       predicted.some((p, k) => !sameHit(p, events[k])))
   )
     throw Error("Octant prediction disagreement at " + step);
+  const worldJ = mesh.fragments.world
+    ? rackOracle(mesh, step, state, old, b, shift, mask)
+    : null;
   const count = b[52] - old[52];
   if (count !== events.length || events.some((e) => e.cellHits < 1))
     throw Error("Secondary impulse count disagreement at " + step);
@@ -115,7 +118,7 @@ export function transferOracle(mesh, step, state, next, old, b) {
     (k) =>
       secondary.m * (b[36 + k] - old[36 + k]) -
       (b[48 + k] - old[48 + k]) -
-      pair.impulse * pair.normal[k],
+      (worldJ ? worldJ[k] : pair.impulse * pair.normal[k]),
   );
   const error = Math.hypot(...observed.map((x, k) => x - expected[k]));
   if (!Number.isFinite(error) || error > 0.001)
@@ -304,4 +307,147 @@ function sameHit(p, e) {
     Math.abs(p.impulse - e.impulse) < 1e-6 &&
     p.normal.every((x, k) => Math.abs(e.normal[k] - x) < 1e-6)
   );
+}
+
+// Derive the entire rigid contact graph from frozen positions. Independent
+// of solver ordering and pruning. Subtract floor, gravity and platen
+// impulses from the measured momentum of each added body.
+export function rackOracle(mesh, step, state, old, next, shift, mask) {
+  const report = mesh.fragments.world;
+  const bodies = Array.from({ length: old.length / 32 }, (_, i) =>
+    ball(old, 32 * i),
+  );
+  const sum = bodies.map(() => [0, 0, 0]),
+    hits = bodies.map(() => 0);
+  const add = (j, w, sign = 1) => {
+    for (const k of xyz) sum[j][k] += sign * w.normal[k] * w.impulse;
+  };
+  const note = (a, b, w) => {
+    let row = report.pairs.find((p) => p.a === a && p.b === b);
+    if (!row) {
+      row = {
+        a,
+        b,
+        step,
+        hits: 0,
+        total: 0,
+        peak: 0,
+        first: {
+          depth: w.depth,
+          rate: w.rate,
+          normal: w.normal,
+          impulse: w.impulse,
+        },
+      };
+      report.pairs.push(row);
+    }
+    row.hits++;
+    row.total += w.impulse;
+    row.peak = Math.max(row.peak, w.depth);
+  };
+  for (let i = 0; i < bodies.length; i++)
+    for (let j = i + 1; j < bodies.length; j++) {
+      const a = bodies[i],
+        b = bodies[j];
+      const seen = !!(mask[i * 2] & (1 << j));
+      if (seen !== !!(mask[j * 2] & (1 << i)))
+        throw Error("Nonreciprocal pair mask");
+      const overlap = !!(mask[2 * i + 1] & (1 << j));
+      if (overlap !== !!(mask[2 * j + 1] & (1 << i)) || (seen && !overlap))
+        throw Error(
+          "Asymmetric rigid geometry " +
+            JSON.stringify({ step, i, j, seen, overlap, mask: [...mask] }),
+        );
+      if (!overlap && Math.abs(a.p[2] - b.p[2]) > a.r + b.r + 0.000001)
+        continue;
+      const w = sphereWitness(a, b);
+      const gap = Math.hypot(...xyz.map((k) => a.p[k] - b.p[k])) - a.r - b.r;
+      if (overlap !== gap < 0) {
+        if (Math.abs(gap) > 1e-6)
+          throw Object.assign(
+            Error(
+              "Rigid pair geometry mismatch " +
+                JSON.stringify({ step, i, j, gap, seen, w }),
+            ),
+            {
+              missingPair: {
+                step,
+                body: i,
+                other: j,
+                expected: Number(w.impulse > 0),
+                observed: Number(seen),
+              },
+            },
+          );
+        report.boundary = (report.boundary ?? 0) + 1;
+      }
+      if (!overlap) continue;
+      // Near the separating velocity threshold the 0.15/dt bias amplifies
+      // a single f32 distance ulp. Count sign changes separately, and still
+      // check the complete independently predicted force against momentum.
+      const bias = 288 * w.depth - w.rate;
+      if (seen !== bias > 0) {
+        if (Math.abs(bias) > 288 * 1e-6 + 1e-6)
+          throw Error("Rigid response sign mismatch " + step);
+        report.biasBoundary = (report.biasBoundary ?? 0) + 1;
+      }
+      w.impulse = Math.max(0, bias) / (1 / a.m + 1 / b.m);
+      add(i, w, -1);
+      add(j, w);
+      if (!seen) continue;
+      hits[i]++;
+      hits[j]++;
+      note(1000 + i, 1000 + j, w);
+    }
+  const { first, parent } = mesh.rig.cabin;
+  for (let j = 0; j < bodies.length; j++) {
+    const offset = 32 * j;
+    if (next[offset + 21] - old[offset + 21] !== hits[j])
+      throw Error("Rigid contact count mismatch " + step + " body " + j);
+  }
+  for (let j = 2; j < bodies.length; j++) {
+    const b = bodies[j],
+      offset = 32 * j;
+    let direct = 0;
+    for (let i = 0; i < mesh.cells.length; i++) {
+      const c = mesh.cells[i];
+      if (
+        (i === parent && state[32 * i + 3] < 0) ||
+        (i >= first && state[32 * i + 3] === 0)
+      )
+        continue;
+      if (
+        Math.abs(f(f(c.p[2]) + state[32 * i + 2]) - b.p[2]) >
+        c.r + b.r + 0.00001
+      )
+        continue;
+      const a = cell(c, state, i, shift),
+        w = i < first ? sphereWitness(a, b) : ballOctant(a, b, i - first);
+      if (
+        !w.impulse ||
+        !w.normal.some((x) => Math.abs(x * w.impulse) * 1048576 >= 0.5)
+      )
+        continue;
+      direct++;
+      add(j, w);
+      note(c.id, 1000 + j, w);
+    }
+    if (next[offset + 20] - old[offset + 20] !== direct)
+      throw Error("Unmatched shell-to-rack contact " + step);
+    const residual = Math.hypot(
+      ...xyz.map(
+        (k) =>
+          b.m * (next[offset + 4 + k] - b.v[k]) -
+          (next[offset + 16 + k] - old[offset + 16 + k]) -
+          sum[j][k],
+      ),
+    );
+    if (!(residual <= 0.001))
+      throw Error(
+        "Rack impulse imbalance " + JSON.stringify({ step, j, residual }),
+      );
+    report.maxError = Math.max(report.maxError, residual);
+  }
+  report.steps++;
+  return sum[1];
 }

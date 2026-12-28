@@ -536,3 +536,29 @@ export type ClippedStrikeAudit=Omit<StrikeAudit,"mode"|"response">&{mode:"clippe
 export function verifyC5ClippedStrike(options?:{reference?:boolean}):Promise<ClippedStrikeAudit&{trace:C5CabinFrame[]}>;
 export function captureC5ClippedStrike(options?:{reference?:boolean}):Promise<Omit<CabinRecording,"mode">&{mode:"clipped-strike";audit:ClippedStrikeAudit}>;
 export function benchmarkC5ClippedStrike(options?:{reference?:boolean;onProgress?:(progress:BenchmarkProgress)=>void}):Promise<Omit<C5CabinBenchmark,"mode">&{mode:"clipped-strike";audit:ClippedStrikeAudit}>;
+
+export type C5WorldLayout="rack"|"dense";
+export interface C5SharedOptions {layout?:C5WorldLayout;reference?:boolean}
+export interface C5WorldPair {
+ a:number;b:number;step:number;hits:number;total:number;peak:number;
+ first:{depth:number;rate:number;normal:Vec3;impulse:number};
+}
+export interface C5WorldReport {
+ layout:C5WorldLayout;steps:number;pairs:C5WorldPair[];maxError:number;
+ boundary?:number;biasBoundary?:number;
+ spheres:number;bonds:number;capsules:number;slots:number;passengerNodes:number;wheels:number;
+ firstRackFrame:number;fragmentPairs:number;firstFrame:number;relayFrame:number;rigidPairCount:number;rackPairCount:number;relay:number[];
+}
+export interface C5WorldFrame extends C5CabinFrame {
+ rigidPairs:number;awakened:number;rigidDepth:number;
+ activeCells:number;activeBonds:number;movingSpheres:number;
+}
+export type C5WorldAudit=Omit<ClippedStrikeAudit,"mode">&{mode:"shared-world";world:C5WorldReport};
+export type C5WorldRecording=Omit<CabinRecording,"mode"|"bodies"|"frames">&{
+ mode:"shared-world";audit:C5WorldAudit;
+ bodies:(CabinRecording["bodies"][number]&{object:string;id:number})[];
+ frames:{xyz:(Vec3|null)[];rotation:number[][];row:C5WorldFrame|null}[];
+};
+export function captureC5SharedWorld(options?:C5SharedOptions):Promise<C5WorldRecording>;
+export function benchmarkC5SharedWorld(options?:C5SharedOptions&{onProgress?:(p:BenchmarkProgress)=>void}):Promise<Omit<C5CabinBenchmark,"mode"|"work"|"trace">&{mode:"shared-world";layout:C5WorldLayout;work:C5WorldFrame;trace:C5WorldFrame[];audit:C5WorldAudit}>;
+export function verifyC5MissingContact():Promise<{step:number;body:number;other:number;expected:number;observed:number}>;

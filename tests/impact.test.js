@@ -622,3 +622,51 @@ test("a spherical false positive needs a real positive control and zero clipped 
   assert.throws(()=>auditProxyControl(bad));
  }
 });
+
+test("shared rack layouts start separated and preserve the two AA bodies",async()=>{
+ const {attachRack}=await import("../src/scenes/rack.js");
+ for(const [name,n] of [["rack",6],["dense",15]]){
+  const mesh={rig:{cabin:{}},balls:new Float32Array(64)};
+  mesh.balls[3]=.42;
+  attachRack(mesh,name);
+  assert.equal(mesh.balls[3],Math.fround(.42));
+  assert.equal(mesh.balls.length,32*(n+2));
+  for(let i=64;i<mesh.balls.length;i+=32){
+   const b=mesh.balls.subarray(i);
+   assert.ok(b[2]>7&&b[0]+b[3]<3.5&&b[7]>0&&b[4]===0);
+   for(let j=64;j<i;j+=32)assert.ok(Math.hypot(b[0]-mesh.balls[j],b[2]-mesh.balls[j+2])>2*b[3]);
+  }
+ }
+});
+
+test("shared pair witnesses reject unilateral, omitted and momentum-free responses",async()=>{
+ const {rackOracle}=await import("../src/scenes/fragment-oracle.js");
+ const old=new Float32Array(96);
+ for(const [i,x] of [[0,-10],[32,0],[64,.999]])old.set([x,.5,0,.5,0,0,0,2],i);
+ const next=old.slice();
+ next[53]=1;next[85]=1;
+ const impulse=288*(1-old[64]);
+ next[36]=-impulse/2;next[68]=impulse/2;
+ const mask=[0,0,4,4,2,2];
+ const run=(bits,state=next)=>{
+  const world={pairs:[],steps:0,maxError:0};
+  const m={rig:{cabin:{first:0,parent:0}},cells:[],fragments:{world}};
+  rackOracle(m,1,[],old,state,0,bits);
+  return world;
+ };
+ const w=run(mask);
+ assert.equal(w.pairs[0].a,1001);
+ assert.equal(w.pairs[0].b,1002);
+ assert.equal(w.pairs[0].total,impulse);
+ assert.equal(w.steps,1);
+ assert.throws(()=>run([0,0,4,4,0,0]),/Nonreciprocal/);
+ assert.throws(()=>run([0,0,0,0,0,0]),/geometry mismatch/);
+ const stopped=next.slice();stopped[68]=0;
+ assert.throws(()=>run(mask,stopped),/impulse imbalance/);
+});
+test("shared layouts reject invalid scene names without requesting a device",async()=>{
+ const {captureC5SharedWorld,benchmarkC5SharedWorld}=await import("../src/scenes.js");
+ await assert.rejects(captureC5SharedWorld({layout:"copies"}),RangeError);
+ await assert.rejects(benchmarkC5SharedWorld({reference:"true"}),RangeError);
+ await assert.rejects(benchmarkC5SharedWorld({onProgress:1}),TypeError);
+});

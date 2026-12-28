@@ -20,7 +20,21 @@ export async function recordCabin(
     balls,
     rig: { cabin: c },
   } = mesh;
+  const offsets = Array.from({ length: balls.length / 32 }, (_, i) => i * 32);
   const bodies = cells.map(({ r, material }, i) => ({
+    ...(mesh.rack
+      ? {
+          id: cells[i].id,
+          object:
+            i >= c.first
+              ? "child-" + cells[i].id
+              : cells[i].group === 3
+                ? "panel-" + cells[i].panel
+                : cells[i].group === 2
+                  ? "passenger"
+                  : "vehicle",
+        }
+      : {}),
     ...(c.strike && i >= c.first
       ? { surface: octantSurface(i - c.first, r), id: cells[i].id }
       : {}),
@@ -34,8 +48,13 @@ export async function recordCabin(
           ? "passenger"
           : "shell",
   }));
-  for (const j of [0, 32])
-    bodies.push({ r: balls[j + 3], kind: "sphere", material: "loose" });
+  for (const j of offsets)
+    bodies.push({
+      r: balls[j + 3],
+      kind: "sphere",
+      material: j >= 64 ? "rack" : "loose",
+      ...(mesh.rack ? { id: 1000 + j / 32, object: "ball-" + j / 32 } : {}),
+    });
   const frames = [],
     stages = [];
   function record(data, row) {
@@ -51,7 +70,7 @@ export async function recordCabin(
     const rotation = c.wheels.map((i) =>
       data ? Array.from(data.subarray(i * 32 + 21, i * 32 + 25)) : [0, 0, 0, 1],
     );
-    for (const j of [0, 32]) {
+    for (const j of offsets) {
       const a = data ? base + 4 + j : j,
         src = data ?? balls;
       xyz.push(Array.from(src.subarray(a, a + 3)));
@@ -161,7 +180,7 @@ export async function recordCabin(
       wall: mesh.wall,
       bodies,
       capsules: c.capsules,
-      rotating: [...c.wheels, cells.length, cells.length + 1],
+      rotating: [...c.wheels, ...offsets.map((j) => cells.length + j / 32)],
       frames,
       stages,
       stateSha256,

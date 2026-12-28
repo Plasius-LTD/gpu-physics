@@ -177,3 +177,7 @@ Keep clipped sibling geometry separate from the two historical responses. The re
 ### Predicted first contact
 
 Expose a separate clipped-strike test so a change in physical geometry can be assessed without changing the historical first-striker control. Share the solver and conservation requirements. Freeze the forecast before consulting the next state. See [acceptance and independent control](../design/clipped-debris.md#predicted-strike-fixture).
+
+### Shared impact yard
+
+Keep the additional rolling bodies in the existing C5 exchange group. Read one frozen pose set, resolve every eligible cross-object pair, then advance. Preserve the independent grid API and the AA single-scene reference. Bound the new fixture to two tested layouts. Measure actual contact connectivity, mass and momentum separately from the cost of the diagnostic readbacks. See the [shared-world protocol](../design/shared-world.md).

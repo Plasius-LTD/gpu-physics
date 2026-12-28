@@ -608,3 +608,18 @@ test("grid experiments vary one stage and retain independent large batches",asyn
  await assert.rejects(profileC5Grid({mode:"flight"}),/grid profile/);
  assert.ok(buffers.every(b=>b.destroyed));
 });
+
+test("shared worlds reject a suppressed GPU and allocate independent target ledgers",async t=>{
+ const {captureC5SharedWorld}=await import("../src/scenes.js");
+ const {device}=noOpDevice(t);
+ device.queue.onSubmittedWorkDone=async()=>{};
+ device.createComputePipelineAsync=async({compute})=>({name:compute.entryPoint,getBindGroupLayout(){}});
+ const create=device.createShaderModule;
+ let shader="";
+ device.createShaderModule=d=>{shader=d.code;return create(d)};
+ for(const [layout,n] of [["rack",8],["dense",17]]){
+  await assert.rejects(captureC5SharedWorld({layout}),/clock/);
+  assert.ok(shader.includes("const ballCount="+n+"u;"));
+  assert.ok(shader.includes("rackContact(i,p,v)")&&shader.includes("rackStep(i,"));
+ }
+});

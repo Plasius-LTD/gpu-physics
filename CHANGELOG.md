@@ -7,6 +7,7 @@
 - Added baseline tests and migration documentation.
 
 ## [Unreleased]
+- Add one shared impact yard with two rolling target racks, reciprocal GPU contact witnesses and interactive replay (#48).
 - Qualify a separate predicted clipped contact with independent pre-step geometry, replay and grid timing (#48).
 
 - Add opt-in clipped sibling contacts, signed fragment exits and GPU geometry controls (#48).

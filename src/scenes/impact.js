@@ -3,6 +3,7 @@ import {
   auditProxyControl,
   matchStrike,
 } from "./strike-check.js";
+import { attachRack } from "./rack.js";
 import { verifyClippedReport, verifyStrikeReport } from "./fragment-oracle.js";
 import { gridShader, gridReadback } from "./cabin-grid.js";
 import { observeFragments, subdivisionControl } from "./fragment-audit.js";
@@ -288,7 +289,11 @@ export function impactWords(mesh, copies) {
   return (
     copies * (mesh.cells.length * stride + mesh.edges * 8 + 4) +
     (mesh.balls?.length ?? 0) +
-    (mesh.journal ? (mesh.rig?.cabin ? 248 : 192) : 0)
+    (mesh.journal
+      ? mesh.rig?.cabin
+        ? 248 + (mesh.rack ? 66 * mesh.rack.count + 4 : 0)
+        : 192
+      : 0)
   );
 }
 export function auditImpact(
@@ -450,11 +455,24 @@ export function auditImpact(
         ticks,
         ledger,
         mesh.rig?.cabin?.strike,
+        mesh.rack?.count,
       );
       energy += result.energy;
       fields = result.fields;
+      if (mesh.rack) {
+        fields.activeCells =
+          mesh.rig.cabin.first +
+          (data[mesh.rig.cabin.parent * 32 + 3] < 0 ? 7 : 0);
+        fields.activeBonds = mesh.edges - mountFailures - materialFailures;
+        fields.movingSpheres = 0;
+        for (let j = 0; j < mesh.balls.length; j += 32) {
+          const at = poseBase + 4 + j;
+          if (Math.hypot(data[at + 4], data[at + 5], data[at + 6]) > 0.001)
+            fields.movingSpheres++;
+        }
+      }
       if (mesh.journal) {
-        const counters = data.subarray(poseBase + 4 + 192);
+        const counters = data.subarray(poseBase + 4 + 128 + mesh.balls.length);
         let reductions = 0,
           exchanges = 0;
         for (let j = 0; j < 64; j += 2) {
@@ -533,7 +551,17 @@ export function auditImpact(
         throw Error("Rig response " + JSON.stringify(fields));
     }
     if (mesh.rig?.cabin)
-      Object.assign(fields, auditCabin(data, mesh, ticks, mass));
+      Object.assign(
+        fields,
+        auditCabin(
+          mesh.rack
+            ? data.subarray(0, data.length - 66 * mesh.rack.count - 4)
+            : data,
+          mesh,
+          ticks,
+          mass,
+        ),
+      );
     impulse += wallImpulse;
     contacts += hits;
     momentumError = Math.max(
@@ -621,7 +649,10 @@ function engine(device, pipe, mesh, copies, loaded, reference, work, trace) {
     const replicas = mesh.replicas ?? 1;
     const rows = mesh.grid ? replicas : 1;
     const originalN = mesh.balls && !mesh.journal;
-    const snapshotExtra = mesh.rig?.cabin?.clipped ? 272 : 264,
+    const sphereBytes = mesh.balls?.byteLength ?? 256,
+      maskBytes = mesh.rack ? (mesh.rack.count + 2) * 8 : 0,
+      snapshotExtra =
+        sphereBytes + maskBytes + (mesh.rig?.cabin?.clipped ? 16 : 8),
       snapshotSize = mesh.fragments
         ? mesh.cells.length * 128 + snapshotExtra
         : 0;
@@ -699,7 +730,11 @@ function engine(device, pipe, mesh, copies, loaded, reference, work, trace) {
         read.push(balls);
         if (mesh.journal) {
           const journal = buffer(
-            rows * (mesh.rig?.cabin ? 248 : 192) * 4,
+            rows *
+              (mesh.rig?.cabin
+                ? 248 + (mesh.rack ? 66 * mesh.rack.count + 4 : 0)
+                : 192) *
+              4,
             STORAGE | COPY_SRC,
           );
           resources.push(journal);
@@ -773,7 +808,7 @@ function engine(device, pipe, mesh, copies, loaded, reference, work, trace) {
     }
     let ticks = 0;
     const series = [];
-    const ledger = { sum: new Float64Array(6) };
+    const ledger = { sum: new Float64Array(6 + 3 * (mesh.rack?.count ?? 0)) };
     return {
       destroy,
       async capture(count, stride, settings, probe) {
@@ -860,14 +895,22 @@ function engine(device, pipe, mesh, copies, loaded, reference, work, trace) {
                   98 * 8,
                   staging,
                   offset + snapshotSize - snapshotExtra,
-                  snapshotExtra - 256,
+                  snapshotExtra - sphereBytes - maskBytes,
                 );
+                if (maskBytes)
+                  encoder.copyBufferToBuffer(
+                    read[4],
+                    read[4].size - maskBytes,
+                    staging,
+                    offset + snapshotSize - maskBytes - sphereBytes,
+                    maskBytes,
+                  );
                 encoder.copyBufferToBuffer(
                   read[3],
                   0,
                   staging,
-                  offset + snapshotSize - 256,
-                  256,
+                  offset + snapshotSize - sphereBytes,
+                  sphereBytes,
                 );
                 pass = encoder.beginComputePass();
               }
@@ -1171,6 +1214,18 @@ async function runImpact(
       ].includes(coupled.mode);
       mesh.balls[32] = 0;
       mesh.balls[34] = 2.75;
+      if (coupled.layout) {
+        attachRack(mesh, coupled.layout, coupled.omit);
+        if (mesh.fragments)
+          Object.assign(mesh.fragments.world, {
+            spheres: mesh.balls.length / 32,
+            bonds: mesh.edges,
+            capsules: mesh.rig.cabin.capsules.length,
+            slots: mesh.cells.length,
+            passengerNodes: 15,
+            wheels: mesh.rig.cabin.wheels.length,
+          });
+      }
       mesh.flight =
         !reference && ["q", "flight"].includes(coupled.mode)
           ? freeFrames(mesh)
@@ -1283,7 +1338,8 @@ async function runImpact(
         ? {
             batch: {
               instances: mesh.replicas,
-              slots: (mesh.cells.length + 2) * mesh.replicas,
+              slots:
+                (mesh.cells.length + mesh.balls.length / 32) * mesh.replicas,
               bonds: mesh.edges * mesh.replicas,
               capsules: mesh.rig.cabin.capsules.length * mesh.replicas,
               dispatches: work.dispatches * (mesh.grid ? 1 : mesh.replicas),
@@ -1388,9 +1444,13 @@ function normalizeState(bytes, mesh, copies) {
     values[i + 2] = 0;
     values[i + 3] = 0;
   }
-  if (mesh.journal) values.fill(0, p + 4 * copies + 192, p + 4 * copies + 256);
+  if (mesh.journal) {
+    const start = p + 4 * copies + mesh.balls.length + 128;
+    values.fill(0, start, start + 64);
+  }
   if (mesh.rig?.cabin) for (let i = r + 7; i < p; i += 8) values[i] = 0;
-  if (mesh.rig?.cabin) values[values.length - 50] = 0;
+  if (mesh.rig?.cabin)
+    values[values.length - 50 - (mesh.rack ? 66 * mesh.rack.count + 4 : 0)] = 0;
   return values;
 }
 async function physicalHash(bytes, mesh, copies) {
@@ -1631,14 +1691,19 @@ export async function benchmarkC5ClippedStrike({
     throw new TypeError("Invalid progress callback");
   return timeStrike(await clippedProof({ reference }), onProgress);
 }
-async function timeStrike(proof, onProgress) {
+async function timeStrike(proof, onProgress, layout) {
   const { reference, response } = proof;
   const run = await runImpact(
     { reference, onProgress },
     false,
     false,
     true,
-    { split: true, mode: "grid-combined", replicas: 1 },
+    {
+      split: true,
+      mode: "grid-combined",
+      replicas: 1,
+      ...(layout ? { layout } : {}),
+    },
     undefined,
     response,
   );
@@ -1653,15 +1718,23 @@ async function fragmentRun(
   response,
   captureFrames = false,
   predict = false,
+  world,
 ) {
   const fragments = { peak: 0, records: [], birth: null };
+  if (world)
+    fragments.world = {
+      layout: world.layout,
+      pairs: [],
+      maxError: 0,
+      steps: 0,
+    };
   if (predict) fragments.forecast = { checks: 0, sphereOnly: 0, first: null };
   const capture = await runImpact(
     { reference },
     false,
     false,
     true,
-    cabinOptions(true, mode),
+    { ...cabinOptions(true, mode), ...world },
     { profile: false, fragments, strike, response },
   ).catch((error) => {
     // Preserve the rejection and only expose completed diagnostic
@@ -1861,4 +1934,87 @@ export async function verifyC5ClippedContacts() {
     for (const b of buffers) b.destroy();
     device.destroy();
   }
+}
+
+async function worldProof(
+  { layout = "rack", reference = false } = {},
+  capture = false,
+  omit = false,
+) {
+  if (typeof reference !== "boolean" || !["rack", "dense"].includes(layout))
+    throw new RangeError("Invalid shared scene");
+  const report = await fragmentRun(
+    "combined",
+    reference,
+    true,
+    "clipped",
+    capture,
+    true,
+    { layout, omit },
+  );
+  const { world } = report;
+  const first = world.pairs.find(
+    (p) => p.a >= 1000 && p.a <= 1001 && p.b >= 1002,
+  );
+  const relay = world.pairs.find(
+    (p) =>
+      p.a >= 1002 &&
+      p.step > first?.step &&
+      (p.a === first.b || p.b === first.b),
+  );
+  if (
+    !first ||
+    !relay ||
+    world.steps !== 7680 ||
+    !world.pairs.some(
+      (p) => p.a === 1000 && p.b === 1001 && p.step < first.step,
+    )
+  )
+    throw Error("Missing shared transfer " + JSON.stringify(world));
+  world.firstFrame = Math.ceil(first.step / 32);
+  world.firstRackFrame = Math.ceil(
+    world.pairs.find((p) => p.b >= 1002).step / 32,
+  );
+  world.fragmentPairs = world.pairs.filter(
+    (p) => p.a >= 282 && p.a <= 289,
+  ).length;
+  world.relayFrame = Math.ceil(relay.step / 32);
+  world.rigidPairCount = world.pairs.filter((p) => p.a >= 1000).length;
+  world.rackPairCount = world.pairs.filter((p) => p.a >= 1002).length;
+  const count = world.pairs.reduce(
+    (sum, p) => sum + (p.a >= 1000 ? p.hits : 0),
+    0,
+  );
+  if (count !== report.trace.at(-1).rigidPairs)
+    throw Error("Lost pair impulses");
+  world.relay = [first.a, first.b, relay.a === first.b ? relay.b : relay.a];
+  return verifyClippedReport({
+    ...report,
+    mode: "shared-world",
+    response: "clipped",
+  });
+}
+export async function captureC5SharedWorld(options) {
+  const { recording, trace, ...audit } = await worldProof(options, true);
+  return { ...recording, mode: audit.mode, audit };
+}
+export async function benchmarkC5SharedWorld({
+  layout = "rack",
+  reference = false,
+  onProgress,
+} = {}) {
+  if (onProgress !== undefined && typeof onProgress !== "function")
+    throw new TypeError("Invalid progress callback");
+  const proof = await worldProof({ layout, reference });
+  return timeStrike(proof, onProgress, layout);
+}
+export async function verifyC5MissingContact() {
+  try {
+    await worldProof({}, false, true);
+  } catch (e) {
+    if (e.missingPair?.expected > 0 && e.missingPair.observed === 0)
+      return e.missingPair;
+    throw e;
+  }
+  throw Error("Missing contact escaped the shared-world oracle");
 }
