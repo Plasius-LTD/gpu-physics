@@ -457,3 +457,12 @@ the impulses predicted from GPU snapshots. The separate
 `verifyC5DebrisStrike()` fixture requires a direct debris impact after
 sphere-to-sphere transfer. Use `{reference:true}` for exhaustive checks.
 An ordinary transfer benchmark still rejects every direct secondary hit.
+
+For the separate direct debris fixture, use `captureC5DebrisStrike()`
+for 241 frames including the initial state and `benchmarkC5DebrisStrike()`
+for resident and readback timings. Each call requires a complete impulse
+audit. Benchmark timings exclude the audit run and are returned only if
+its digest and 240 physical rows match. Use `{reference:true}` for
+exhaustive contacts. The independent `{response:"supported"}` sibling
+experiment retains the strike requirements. See `audit.siblings` for
+geometric disagreements between spherical and clipped contacts.

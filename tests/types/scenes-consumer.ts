@@ -12,6 +12,7 @@ import {
   diagnoseC5Cabin,
   diagnoseC5Fragments,
   verifyC5DebrisStrike,
+  benchmarkC5DebrisStrike,captureC5DebrisStrike,
   diagnoseC5Grid,
   profileC5Grid,
   verifyPhysicsScenes,
@@ -68,3 +69,5 @@ void profileC5Grid({mode:"grid-fast", replicas:32}).then(p=>p.stages.map(s=>s.wo
 void diagnoseC5Fragments({mode:"support"}).then(r=>[r.pinned.peak,r.surface.jump]);
 void benchmarkC5Cabin({mode:"grid-combined",replicas:2});
 void verifyC5DebrisStrike().then(r=>r.transfer.records.map(s=>s.observed));
+void captureC5DebrisStrike().then(r=>r.audit.siblings.octantOnly);
+void benchmarkC5DebrisStrike({response:"supported"}).then(r=>r.audit.transfer.hits);

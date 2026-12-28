@@ -165,3 +165,7 @@ subtracting support, gravity and sphere-pair impulses. This is a
 read-only diagnostic. The original benchmark retains its zero direct-hit
 requirement. A separate fixed fixture tests an affirmative debris strike,
 with no general option for disabling transfer checks.
+
+### Direct strike evidence
+
+Keep diagnostic readbacks outside resident timing. Require agreement with the independently reconstructed impulses via matching physical trace and final state. Expose supported sibling response only by explicit selection. A local improvement can increase the maximum elsewhere. Render the recorded clipped surfaces and disclose the remaining spherical sibling approximation.

@@ -494,3 +494,47 @@ test("later secondary impulses must still be released children and first impact 
  r.transfer.records[1].events[0].id=288;r.transfer.records[0].events[0].id=283;
  assert.throws(()=>verifyStrikeReport(r),/debris strike/);
 });
+
+test("positive strike timing cannot be returned on a mismatched trajectory",async()=>{
+ const {matchStrike}=await import("../src/scenes/strike-check.js");
+ const trace=Array.from({length:240},(_,i)=>({ticks:2*(i+1),childDepth:.005,dispatches:97}));
+ const proof={stateSha256:"a",trace,reference:false,adapter:{vendor:"A"}};
+ const run={...structuredClone(proof),stateMatch:true};
+ run.trace[100].dispatches=65;
+ matchStrike(proof,run);
+ for(const corrupt of [r=>r.trace.pop(),r=>r.trace[101].childDepth=.006,r=>r.stateSha256="b",r=>r.stateMatch=false,r=>r.adapter.vendor="B"]){
+  const b=structuredClone(run);corrupt(b);assert.throws(()=>matchStrike(proof,b),/strike/i);
+ }
+});
+
+test("octant siblings require intersection of half-spaces and both curved surfaces",async()=>{
+ const {octantOverlap}=await import("../src/scenes/strike-check.js");
+ const a=[-.5,-.5,-.5],b=[.5,-.5,-.5];
+ assert.equal(octantOverlap(a,b,.5,0,1),false);
+ assert.equal(octantOverlap(a,[.49,-.5,-.5],.5,0,1),true);
+ assert.equal(octantOverlap([.49,-.5,-.5],a,.5,1,0),true);
+ assert.equal(octantOverlap(a,[.4,-1.6,-.5],.5,0,1),false);
+ assert.equal(octantOverlap(a,[.25,.5,.25],.5,0,7),false);
+ assert.equal(octantOverlap(a,[.25,.25,.25],.5,0,7),true);
+});
+
+test("cosmetic surfaces respect octant bounds and the ledger records both disagreement directions",async()=>{
+ const {octantSurface,inspectSiblings}=await import("../src/scenes/strike-check.js");
+ for(let bits=0;bits<8;bits++){
+  const sign=[0,1,2].map(k=>bits&(1<<k)?1:-1);
+  for(const v of octantSurface(bits,.5)){
+   assert.ok(v.every(x=>Math.abs(x)<=.500001));
+   assert.ok(Math.hypot(...v.map((x,k)=>x+.5*sign[k]))<=1.000001);
+  }
+ }
+ const cells=Array.from({length:8},(_,id)=>({r:.5,id,p:[id*10,0,0]}));
+ const state=new Float32Array(256);
+ const siblings={both:0,octantOnly:0,sphereOnly:0,examples:{}};
+ const mesh={cells,rig:{cabin:{first:0}},fragments:{siblings}};
+ cells[1].p=[.9,.6,0];cells[7].p=[-.5,-.5,-.5];
+ inspectSiblings(mesh,state,3);
+ assert.equal(siblings.examples.octantOnly.step,3);
+ assert.deepEqual(siblings.examples.sphereOnly.ids,[0,7]);
+ cells[1].p=[.9,0,0];inspectSiblings(mesh,state,4);
+ assert.equal(siblings.both,1);
+});

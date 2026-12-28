@@ -8,6 +8,7 @@
 
 ## [Unreleased]
 
+- Add verified direct-strike replay, independent resident timing and sibling geometry controls (#48).
 - Attribute fragment impulses and sibling compression from GPU samples and add a separate direct debris strike fixture (#48).
 
 - Separate release-surface and supported-child contact experiments, report pinned-pair and first direct-contact evidence (#48).

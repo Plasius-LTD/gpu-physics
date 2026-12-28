@@ -1,3 +1,4 @@
+import { inspectSiblings } from "./strike-check.js";
 import { transferOracle } from "./fragment-oracle.js";
 // Geometry only. No integration or correction on the host.
 export function subdivisionControl() {
@@ -166,6 +167,7 @@ export function observeFragments(mesh, samples, final, row) {
     }
     if (!row.releaseSubstep || step < row.releaseSubstep) continue;
     if (report.siblings) {
+      inspectSiblings(mesh, before, step);
       const r = report.siblings;
       const a = mesh.rig.cabin.first + 2,
         b = a + 1;

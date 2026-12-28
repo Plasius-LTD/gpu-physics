@@ -920,3 +920,7 @@ outgoing speeds along the same frozen normal, platen clearance and
 depth. The optional siblings experiment extends blocked-direction
 effective mass to either end of sibling contacts. It retains W's
 original transfer gate. Treat a new direct hit as a failed result.
+
+### Debris strike recording
+
+The positive strike keeps the original indirect transfer fixture separate. The recording includes the initial state and each 60 Hz pose through four seconds. The benchmark runs its impulse oracle outside the timed interval and verifies each physical row and final digest against the audited run. Compare results on the same adapter. Sibling overlap counts measure pair observations per substep. They compare the active sphere response against intersecting clipped octants and cannot certify sibling shape consistency.

@@ -1,3 +1,4 @@
+import { matchStrike } from "./strike-check.js";
 import { verifyStrikeReport } from "./fragment-oracle.js";
 import { gridShader, gridReadback } from "./cabin-grid.js";
 import { observeFragments, subdivisionControl } from "./fragment-audit.js";
@@ -1062,6 +1063,7 @@ async function runImpact(
   articulated = false,
   coupled,
   recording,
+  strikeSchedule,
 ) {
   if (
     !Number.isInteger(copies) ||
@@ -1111,7 +1113,11 @@ async function runImpact(
         mesh.grid ||
         coupled.mode === "fused" ||
         coupled.mode === "fused-wall";
-      mesh.rig.cabin.strike = recording?.strike === true;
+      mesh.rig.cabin.strike =
+        recording?.strike === true || strikeSchedule !== undefined;
+      if (mesh.rig.cabin.strike)
+        mesh.rig.cabin.siblings =
+          (recording?.response ?? strikeSchedule) === "supported";
       mesh.fragments = recording?.fragments;
       if (mesh.fragments) {
         const ids = [34, 283];
@@ -1125,6 +1131,10 @@ async function runImpact(
           records: [],
         };
         mesh.fragments.siblings = {
+          both: 0,
+          octantOnly: 0,
+          sphereOnly: 0,
+          examples: {},
           ids: [284, 285],
           peak: 0,
           touches: 0,
@@ -1540,13 +1550,62 @@ export async function diagnoseC5Fragments({
 
 // Fixed positive fixture only. No change to the ordinary indirect
 // transfer fixture or any existing benchmark's acceptance rules.
-export async function verifyC5DebrisStrike({ reference = false } = {}) {
-  if (typeof reference !== "boolean")
-    throw new RangeError("Invalid debris reference");
-  const report = await fragmentRun("combined", reference, true);
-  return verifyStrikeReport({ ...report, mode: "debris-strike" });
+async function auditedStrike(
+  { reference = false, response = "original" } = {},
+  capture = false,
+) {
+  if (
+    typeof reference !== "boolean" ||
+    !["original", "supported"].includes(response)
+  )
+    throw new RangeError("Invalid debris reference or response");
+  const report = await fragmentRun(
+    "combined",
+    reference,
+    true,
+    response,
+    capture,
+  );
+  return verifyStrikeReport({ ...report, mode: "debris-strike", response });
 }
-async function fragmentRun(mode, reference, strike) {
+export function verifyC5DebrisStrike(options) {
+  return auditedStrike(options);
+}
+export async function captureC5DebrisStrike(options) {
+  const { recording, ...proof } = await auditedStrike(options, true);
+  const { trace, ...audit } = proof;
+  return { ...recording, mode: "debris-strike", audit };
+}
+export async function benchmarkC5DebrisStrike({
+  reference = false,
+  response = "original",
+  onProgress,
+} = {}) {
+  if (onProgress !== undefined && typeof onProgress !== "function")
+    throw new TypeError("Invalid progress callback");
+  // Verify every impulse in an independent, untimed run. Never use the
+  // snapshot encoder, extra submissions or analysis in the timed pass.
+  const proof = await auditedStrike({ reference, response });
+  const run = await runImpact(
+    { reference, onProgress },
+    false,
+    false,
+    true,
+    { split: true, mode: "grid-combined", replicas: 1 },
+    undefined,
+    response,
+  );
+  matchStrike(proof, run);
+  const { trace, ...audit } = proof;
+  return { ...run, mode: "debris-strike", audit };
+}
+async function fragmentRun(
+  mode,
+  reference,
+  strike,
+  response,
+  captureFrames = false,
+) {
   const fragments = { peak: 0, records: [], birth: null };
   const capture = await runImpact(
     { reference },
@@ -1554,7 +1613,7 @@ async function fragmentRun(mode, reference, strike) {
     false,
     true,
     cabinOptions(true, mode),
-    { profile: false, fragments, strike },
+    { profile: false, fragments, strike, response },
   ).catch((error) => {
     // Preserve the rejection and only expose completed diagnostic
     // observations. No digest, acceptance or timing on a failed run.
@@ -1572,6 +1631,7 @@ async function fragmentRun(mode, reference, strike) {
     throw Error("Missing subdivision evidence");
   return {
     ...fragments,
+    ...(captureFrames ? { recording: capture } : {}),
     mode,
     reference,
     control: subdivisionControl(),

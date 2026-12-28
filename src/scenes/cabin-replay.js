@@ -1,3 +1,4 @@
+import { octantSurface } from "./strike-check.js";
 // Record an independent mapped run. Splitting selected frames into timed
 // passes is invasive, so these timings never enter the resident benchmark.
 const sampled = new Set([
@@ -20,6 +21,9 @@ export async function recordCabin(
     rig: { cabin: c },
   } = mesh;
   const bodies = cells.map(({ r, material }, i) => ({
+    ...(c.strike && i >= c.first
+      ? { surface: octantSurface(i - c.first, r), id: cells[i].id }
+      : {}),
     r,
     material: material ?? "shell",
     kind: c.wheels.includes(i)

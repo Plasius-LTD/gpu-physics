@@ -3,23 +3,23 @@
 <style>
 *{box-sizing:border-box}body{margin:auto;padding:clamp(12px,4vw,48px);max-width:1250px;background:#08121d;color:#eff6f9;font:15px/1.5 system-ui}header,section,nav{display:flex;align-items:center;gap:10px;flex-wrap:wrap}header{justify-content:space-between}small,.mono,output{font:13px/1.5 ui-monospace,monospace;color:#9bb4c8}small{color:#70ddca;letter-spacing:.14em}h1{font-size:clamp(24px,4vw,42px);margin:3px 0 14px;letter-spacing:-.04em}main{border-radius:16px;background:#112130;overflow:hidden;border:1px solid #294254}canvas{display:block;width:100%;height:clamp(230px,42vw,460px)}button,select,label{background:#1b3447;color:inherit;border:1px solid #375064;padding:9px 13px;border-radius:8px;font:inherit;cursor:pointer}button:hover,label:hover,select:hover{border-color:#72decb}#play{background:#76ebcd;color:#071824;min-width:82px;font-weight:650}section,nav{padding:14px 18px}section{gap:18px;font-size:13px}section b:before{content:"";display:inline-block;border-radius:100%;width:10px;height:10px;margin-right:6px;background:var(--c)}nav{border-top:1px solid #2a4559}input{accent-color:#76ebcd;width:100%;cursor:pointer}output{color:#fff;margin-left:auto}aside{display:grid;grid-template-columns:repeat(4,1fr);gap:1px;background:#294254}aside div{padding:14px;background:#0e1e2c;color:#a0b9ca}strong{display:block;font-size:22px;color:#eee;font-variant-numeric:tabular-nums}p{overflow-wrap:anywhere}#source{letter-spacing:0;text-align:right}@media(max-width:620px){aside{grid-template-columns:1fr 1fr}section{gap:10px}nav{gap:6px}button,select,label{font-size:13px;padding:8px}output{margin:0}#source{text-align:left}}
 </style>
-<header><small>PLASIUS &nbsp; / &nbsp; C5 &nbsp; • &nbsp; R</small><small id="source">Load a recording</small></header>
+<header><small>PLASIUS &nbsp; / &nbsp; C5 &nbsp; • &nbsp; Y</small><small id="source">Load a recording</small></header>
 <h1>Cabin impact</h1>
 <main>
 <section><b style="--c:#62b0e9">Shell</b><b style="--c:#ffcc54">Passenger</b><b style="--c:#fe796f">Fragments</b><b style="--c:#55e1b8">Loose bodies</b></section>
 <canvas aria-label="Recorded cabin impact, side view"></canvas>
 <nav>
 <input id="seek" type="range" min="0" max="240" value="0" aria-label="Recorded frame">
-<button id="play">Play</button><button id="impact">Impact</button>
+<button id="play">Play</button><button id="impact">Impact</button><button id="strike" hidden>First debris hit</button>
 <select id="speed" aria-label="Playback speed"><option value=".125">⅛ speed</option><option value=".25" selected>¼ speed</option><option value=".5">½ speed</option><option value="1">Real time</option></select>
-<select id="view" aria-label="View"><option value="cut">Cutaway</option><option value="all">Exterior</option><option value="top">Top view</option><option value="wide">Wide</option></select>
+<select id="view" aria-label="View"><option value="cut">Cutaway</option><option value="all">Exterior</option><option value="top">Top view</option><option value="wide">Wide</option><option value="strike" id="track" hidden>Follow secondary</option></select>
 <output id="time">0.000 s</output>
 </nav>
 <aside><div>Children<strong id="kids">—</strong></div><div>Child peak<strong id="depth">—</strong></div><div>Capsule hits<strong id="hits">—</strong></div><div>Wheel contacts<strong id="wheels">—</strong></div></aside>
 </main>
 <p class="mono" id="note">Open a capture from the coupled benchmark.</p>
 <label>Open recording<input id="file" type="file" accept=".json" hidden></label>
-<p class="mono">60 recorded states/s · Two fixed 120 Hz ticks per frame · Spherical proxies · No interpolation. Cutaway fades near-side cells and overlays the passenger and fragments. Peak depth is cumulative. Experimental model without injury calibration.</p>
+<p class="mono">60 recorded states/s · Two fixed 120 Hz ticks per frame · <span id="geometry">Spherical proxies</span> · No interpolation. Cutaway fades near-side cells and overlays the passenger and fragments. Peak depth is cumulative. Experimental model without injury calibration.</p>
 <script type="application/json" id="record">null</script>
 <script>
 const $ = (id) => document.getElementById(id),
@@ -46,7 +46,7 @@ function draw() {
   const ix = Math.floor(frame),
     { xyz, row, rotation } = data.frames[ix],
     mode = $("view").value,
-    top = mode === "top",
+    follow = mode==="strike",top = mode === "top"||follow,
     cut = mode === "cut",
     wide = mode === "wide";
   const visible = xyz.filter(Boolean),
@@ -56,14 +56,15 @@ function draw() {
     right = Math.max(data.wall, ...xs),
     bottom = Math.min(...ys),
     roof = Math.max(3.3, ...ys);
-  const scale = wide
+  const focus=xyz.at(-1);
+  const scale = follow?Math.min(w/2.8,h/2):wide
       ? Math.min(w / (right - left + 2), h / (roof - bottom + 2))
       : Math.min(w / 7.6, h / (top ? 6.8 : 4.8)),
-    cx = wide ? (left + right) / 2 : xyz[195][0] + 0.6,
+    cx = follow?focus[0]:wide ? (left + right) / 2 : xyz[195][0] + 0.6,
     cy = wide ? (roof + bottom) / 2 : 1.18;
   const project = ([x, y, z]) => [
     w / 2 + scale * (x - cx - (top ? 0 : z * 0.24)),
-    h / 2 + scale * (top ? z : cy - y * 0.94 + z * 0.3),
+    h / 2 + scale * (top ? z-(follow?focus[2]:0) : cy - y * 0.94 + z * 0.3),
     top ? y : 0.94 * z + y * 0.3,
   ];
   const bg = g.createLinearGradient(0, 0, 0, h);
@@ -135,7 +136,26 @@ function draw() {
     fill.addColorStop(1, "#102437");
     g.fillStyle = fill;
     g.beginPath();
-    g.arc(x, y, R, 0, Math.PI * 2);
+    const surface=data.bodies[i].surface;
+    if(surface){
+      // Cosmetic silhouette of recorded package vertices.
+      const path=surface.map(v=>project(v.map((q,k)=>q+xyz[i][k]))).sort((a,b)=>a[0]-b[0]||a[1]-b[1]);
+      const half=pts=>{
+        const chain=[];
+        for(const c of pts){
+          while(chain.length>1){
+            const [a,b]=chain.slice(-2);
+            if((b[0]-a[0])*(c[1]-a[1])>(b[1]-a[1])*(c[0]-a[0]))break;
+            chain.pop();
+          }
+          chain.push(c);
+        }
+        return chain.slice(0,-1);
+      };
+      for(const pt of [...half(path),...half(path.reverse())])g.lineTo(pt[0],pt[1]);
+      g.closePath();
+      g.fillStyle=color;g.strokeStyle="#ffd7c9";g.lineWidth=.65;g.stroke();
+    } else g.arc(x, y, R, 0, Math.PI * 2);
     g.fill();
     g.globalAlpha = 1;
     const k = data.rotating.indexOf(i);
@@ -162,6 +182,11 @@ function draw() {
     limbs();
     for (const i of order)
       if (["passenger", "child"].includes(data.bodies[i].kind)) body(i);
+  }
+  if(data.audit){
+    g.fillStyle="#08121deb";g.fillRect(10,10,232,32);
+    g.fillStyle="#ffbca1";g.font="bold 13px monospace";
+    g.fillText("Debris impulses   "+(row?.secondaryShellHits??0)+" / "+data.audit.transfer.hits,20,31);
   }
   $("seek").value = ix;
   $("time").value = (ix / 60).toFixed(3) + " s  ·  " + ix + " / 240";
@@ -206,6 +231,9 @@ $("impact").onclick = () => {
   );
   draw();
 };
+$("strike").onclick=()=>{
+ pause();frame=data.frames.findIndex(f=>f.row?.secondaryShellHits>0);$("view").value="strike";draw();
+};
 $("view").onchange = draw;
 window.onresize = draw;
 function load(r) {
@@ -219,6 +247,10 @@ function load(r) {
     throw Error("Expected a C5 cabin recording");
   pause();
   data = r;
+  $("strike").hidden=$("track").hidden=!r.audit;
+  $("view").value="cut";
+  $("geometry").textContent=r.audit?"Clipped fragments · spherical sibling contacts":"Spherical proxies";
+  document.querySelector("h1").textContent=r.audit?"Debris strike":"Cabin impact";
   frame = 0;
   $("source").textContent = [
     r.software ? "Software replay" : "Recorded WebGPU",
@@ -226,7 +258,7 @@ function load(r) {
     r.adapter.architecture,
   ].join(" · ");
   $("note").textContent =
-    (r.mode ?? "Q") + " · " + (r.split?"Brittle panel":"No split") +
+    (r.mode ?? "Q") + (r.audit?" · "+r.audit.response+" · first impulse at substep "+r.audit.transfer.records[0].step:"") + " · " + (r.split?"Brittle panel":"No split") +
     " / " +
     (r.reference ? "Exhaustive" : "Selective") +
     " · State SHA-256 " +

@@ -1,13 +1,18 @@
 <!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>C5 · Coupled cabin</title>
 <style>body{max-width:68rem;margin:3rem auto;padding:0 1rem;background:#101f28;color:#eff6f1;font:16px/1.55 system-ui}small{color:#94e9d8}h1{line-height:1.15}p{max-width:48rem}button{background:#9fead3;color:#14232e;font:inherit;padding:.7rem;border:none;border-radius:.35rem;margin:.15rem}button:disabled{opacity:.5}table{border-collapse:collapse}td,th{padding:.6rem;border-bottom:1px solid #465b6a;text-align:right}section{overflow:auto}#status{color:#ffdc8e}</style>
-<small>PLASIUS · GPU PHYSICS / U</small><h1>Coupled cabin impact</h1>
+<small>PLASIUS · GPU PHYSICS / Y</small><h1>Coupled cabin impact</h1>
 <p>Four rolling wheel supports, a deformable shell, an articulated passenger and two loose bodies. Compare a brittle panel voxel against the same car with subdivision disabled. Each pair runs selective and exhaustive contact tests. Save the measured rows separately for each run. The numerical audit uses the package’s spherical cell proxies.</p>
 <p><label>Schedule <select id="schedule"><option value="baseline">P baseline</option><option value="fused">R fused</option><option value="partitioned">S partitioned</option><option value="grid">Grid · partitioned</option><option value="grid-fused">Grid · fused</option><option value="grid-clock">Grid · folded clock</option><option value="grid-dual">Grid · dual roll</option><option value="grid-mask">Grid · contact bins</option><option value="grid-fast">Grid · combined</option><option value="grid-support">Supported child</option><option value="fused-wall">R fused + wall law</option></select></label>
 <label>Independent cabins <select id="batch" disabled><option>1</option><option>2</option><option>4</option><option>8</option><option>16</option><option>32</option><option>64</option></select></label></p>
 <p>Timing and workgroups cover the whole batch. Hits and children describe one verified copy. Recordings use one cabin. The separate wall control uses the P schedule.</p>
 <button id="one">Brittle</button><button id="intact">No split</button><button id="controls">Both cases</button><button id="save" disabled>Save JSON</button>
 <button id="capture">Record</button><button id="profile">Record with stage timings</button><button id="prior">Wall response only</button>
+<fieldset><legend>Direct debris strike · one cabin</legend>
+<select id="response" aria-label="Sibling response"><option value="original">Original</option><option value="supported">Supported experiment</option></select>
+<label><input type="checkbox" id="exhaustive"> Exhaustive</label>
+<button id="strike">Record strike</button><button id="timing">Benchmark strike</button>
+<p>Each result includes an independent impulse audit. Open the capture in replay.html.</p></fieldset>
 <p role="status" id="status">Keep this tab foregrounded while running.</p>
 <section><table><thead><tr><th>Fixture</th><th>Mode</th><th>Workgroups</th><th>Capsule hits</th><th>Children</th><th>Resident p95</th><th>GPU p95</th></tr></thead><tbody></tbody></table></section>
 <script src="api.js"></script>
@@ -15,7 +20,7 @@
 const el=id=>document.getElementById(id),buttons=["one","controls","intact"];
 let records=[];
 function lock(active){
- for(const id of [...buttons,"schedule","capture","profile","prior"])el(id).disabled=active;
+ for(const id of [...buttons,"response","exhaustive","timing","strike","schedule","capture","profile","prior"])el(id).disabled=active;
  const grid=el("schedule").value.startsWith("grid");for(const o of el("batch").options)o.disabled=!grid&&Number(o.value)>8;if(!grid&&Number(el("batch").value)>8)el("batch").value="1";
  const single=el("schedule").value==="baseline";
  if(single)el("batch").value="1";
@@ -74,5 +79,20 @@ for(const mode of ["capture","profile","prior"])el(mode).onclick=async()=>{
  el("status").textContent="Captured "+record.frames.length+" frames · "+record.stateSha256;
  }catch(e){el("status").textContent=String(e);}
  finally{lock(false);}
+};
+for(const id of ["strike","timing"])el(id).onclick=async()=>{
+ lock(true);
+ el("status").textContent="Verifying debris impulses…";
+ try{
+  const options={response:el("response").value,reference:el("exhaustive").checked};
+  const r=await (id==="strike"?api.captureC5DebrisStrike(options):api.benchmarkC5DebrisStrike(options));
+  const a=document.createElement("a");
+  a.href=URL.createObjectURL(new Blob([JSON.stringify(r)],{type:"application/json"}));
+  a.download="C5-"+id+"-"+r.audit.response+(r.reference?"-full":"")+".json";
+  a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000);
+  const timing=id==="timing"&&!r.software&&r.adapter.isFallbackAdapter===false?" · resident p95 "+r.resident.summary.totalMs.p95.toFixed(3)+" ms":"";
+  el("status").textContent=r.audit.transfer.hits+" verified impulses"+timing+" · "+r.stateSha256;
+ }catch(e){el("status").textContent=String(e)}
+ finally{lock(false)}
 };
 </script></html>
