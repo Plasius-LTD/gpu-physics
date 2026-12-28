@@ -386,3 +386,12 @@ with no injury calibration or occupant-to-cabin collision model.
 `verifyRollingFloor()` checks one ground step for positive and negative
 motion, both below and above the Coulomb cap. `diagnoseC5GroundTorque()`
 also retains N's individual substeps to identify the first violation.
+
+### Coupled cabin benchmark
+
+Call `benchmarkC5Cabin()` from `@plasius/gpu-physics/scenes` for the
+coupled shell, wheel supports, passenger and loose bodies. Run again with
+`{split:false}` for the same scenario without subdivision. Repeat both
+with `reference:true` on the same device. See the [design](docs/design/scenes.md)
+for proxy shapes, numerical limits and the physical comparison protocol.
+This is an experimental mechanical test, with no injury calibration.

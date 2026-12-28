@@ -1,3 +1,4 @@
+import { releaseShader, contactShader, gatherShader } from "./cabin.js";
 // Two solid spheres on a rough floor. Only the first lies in the shell sweep.
 export function rigidSetup(mesh, miss) {
   if (mesh.cells.length > 256) throw Error("Rigid exchange capacity exceeded");
@@ -34,7 +35,7 @@ export function rigidSetup(mesh, miss) {
 
 // The neck uses the gradient of the interior angle at the chest.
 // Recompute from the same frozen pose in all three incident lanes.
-function neckShader({ head, chest, pelvis, rest }) {
+function neckShader({ head, chest, pelvis, rest, cabin }) {
   return `
 fn neckImpulse(i:u32)->vec3f{
  const h=${head}u;const c=${chest}u;const p=${pelvis}u;
@@ -54,7 +55,7 @@ fn neckImpulse(i:u32)->vec3f{
  let rate=dot(gh,state[h].v.xyz)+dot(gp,state[p].v.xyz)+dot(gc,state[c].v.xyz);
  let angle=atan2(length(normal),dot(a,b));
  let gradient=select(select(gc,gp,i==p),gh,i==h);
- return gradient*((480.*(angle-${rest})+8.*rate)*u.dt);
+ return gradient*((${cabin ? "1300." : "480."}*(angle-${rest})+${cabin ? "11." : "8."}*rate)*u.dt);
 }
 `;
 }
@@ -144,12 +145,12 @@ fn roll(old:Ball,total:vec4f,pair:vec4f,${
  return b;
 }
 
-${rig ? neckShader(rig) : ""}// One frozen read per endpoint, then reduce only the impulses on each sphere.
+${rig ? neckShader(rig) : ""}${rig?.cabin ? contactShader(rig.cabin) : ""}// One frozen read per endpoint, then reduce only the impulses on each sphere.
 // A single 256-lane group owns the complete independent shell.
 @compute @workgroup_size(256) fn exchange(@builtin(local_invocation_index) i:u32){
- let a=balls[0];let b=balls[1];
+${rig?.cabin ? releaseShader : ""} let a=balls[0];let b=balls[1];
  var ca=vec4f(0);var cb=vec4f(0);
- if(i<u.cells){
+${rig?.cabin ? " if(i<u.cells){kick[i]=vec4f(0);}" : ""} if(i<u.cells${rig?.cabin ? "&&live(i)" : ""}){
   let shift=u.speed*((pose[0].z+state[i].v.w)*u.dt);
   let rest=nodes[u.cells+i];
   let p=rest+vec4f(state[i].d.xyz+vec3f(shift,0,0),0);
@@ -164,9 +165,9 @@ ${rig ? neckShader(rig) : ""}// One frozen read per endpoint, then reduce only t
   depths[i]=vec2f(ca.w,cb.w);
   ca.w=select(0.,1.,dot(ca.xyz,ca.xyz)>0.);
   cb.w=select(0.,1.,dot(cb.xyz,cb.xyz)>0.);
-  kick[i]=ca+cb;${rig ? "kick[i]+=vec4f(neckImpulse(i),0);" : ""}
+  kick[i]=ca+cb;${rig?.cabin ? "kick[i]+=vec4f(localContacts(i),0.);" : ""}${rig ? "kick[i]+=vec4f(neckImpulse(i),0);" : ""}
  }
- primary[i]=ca;secondary[i]=cb;
+${rig?.cabin ? gatherShader : ""} primary[i]=ca;secondary[i]=cb;
  storageBarrier();
 ${
   legacy

@@ -407,3 +407,37 @@ export function verifyRollingFloor():Promise<Array<{
  initial:number;vx:number;omega:number;uncapped:boolean;impulse:number;
  tangent:number;cap:number;slip:number;residual:number;
 }>>;
+
+export interface C5CabinFrame extends C5RigidFrame {
+  neckDegrees:number;
+  headVelocityX:number;
+  torsoStrain:number;
+  nodeHits:number;
+  nodeDepth:number;
+  capsuleHits:number;
+  capsuleDepth:number;
+  childHits:number;
+  childDepth:number;
+  wheelTouches:number;
+  wheelNetImpulse:number;
+  wheelRadians:number;
+  childWallHits:number;
+  cabinEscape:number;
+  angleViolation:number;
+  massError:number;
+  releaseSubstep:number;
+  children:number;
+  candidateVisits:number;
+  birthError:number;
+}
+export interface C5CabinBenchmark extends Omit<C5RigidBenchmark,"work"|"trace"> {
+  split:boolean;
+  work:C5CabinFrame;
+  trace:C5CabinFrame[];
+}
+/** Coupled four-wheel C5 with passenger capsules and one eligible panel voxel. */
+export function benchmarkC5Cabin(options?:{
+  split?:boolean;
+  reference?:boolean;
+  onProgress?:(progress:BenchmarkProgress)=>void;
+}): Promise<C5CabinBenchmark>;

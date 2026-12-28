@@ -519,3 +519,88 @@ off-axis response, 5V/7 and −5V/(7r) in rolling contact, or the Coulomb
 cap and the sign and reduction of slip when sliding. The diagnostic N
 replay also copies both bodies at every substep, splitting compute passes
 for observation. Never use these diagnostic passes for timing.
+
+### P · Coupled cabin
+
+Use `benchmarkC5Cabin({split,reference})` from the installed scenes entry.
+The four combinations run 480 ticks each in resident and mapped mode,
+preceded by ten warm-up frames per mode. The packed review page is
+`tests/browser/cabin.html` beside the installed api.js. Compare the two
+reference modes on the same GPU. Report p95 for each resident two-tick
+frame separately from readback and CPU audit. The new coupled solver
+does not have a trajectory equality contract with D, M or O.
+
+#### Geometry and loading
+
+The current C5 topology has 191 chassis cells, four wheel nodes, all
+15 passenger points, 24 panel cells and eight inactive children. The
+two loose spheres are separate. A second sphere at x = 0, z = 2.75 m
+avoids the wheel path. Require its initial and subsequent motion to have
+no direct vehicle impulses. This replaces the earlier secondary position
+that failed the contact isolation check. All 242 slots fit one exchange
+group. The 1,038 canonical bonds include four links per wheel, the
+passenger distance graph, seat braces at 0.6 times baseline stiffness,
+and compliant diagonal stays at 0.45 for missing angular chords.
+Rig damping is 110 N s/m. The neck angular spring uses 1300 N m/rad
+and 11 N m s/rad. These are numerical fixture parameters.
+
+Gravity now acts on the full assembly. The structural graph therefore
+stays awake from the first substep. Distinct rolling supports use solid
+sphere inertia, initial spin matching 10 m/s and a floor friction cap
+of 0.55 times normal impulse. Integrated ground impulses give angular
+velocity for quaternion integration. Wheel reactions return through
+the suspension links. These are compliant spherical supports, without
+tire patches, axle constraints, steering or engine torque.
+
+#### Contacts and refinement
+
+Each chassis lane tests the passenger's actual nodes and 14 segment
+capsules against its spherical cell proxy. Rebuild the current passenger
+bounds every substep from all endpoint spheres with a 0.1 mm margin.
+Capsule radii cannot exceed either endpoint radius. Reject distant
+cells and disjoint segment bounds only in selective mode. The reference
+evaluates every eligible pair. The closest interior segment parameter
+sets both endpoint velocities and impulse weights. Endpoint spheres
+cover the ends. The opposite cell impulse and signed integer endpoint
+sums (2²⁰ units per N s) avoid order-dependent float atomics. The
+workgroup handles the tiny remaining quantization error through the
+ordinary momentum audit, with no correction to readback. The regular
+ball reduction can still skip empty work. The cabin uses 97 encoded
+dispatches per displayed frame. Candidate visits count cell scans
+entering passenger narrow phase, not actual contacts or total GPU work.
+
+The outer corner of the lower brittle front panel (subdivision slot 5)
+is the sole eligible parent. Its pre-step normal speed must reach
+5 m/s and its swept leading face must reach the platen this substep.
+The same predicate severs incident bonds before the gather. Retire
+the parent once and activate eight half-edge children with one eighth
+the mass, symmetric offsets and inherited velocity. Birth records
+retain all eight displacements and velocities before any new impulse.
+Children exchange impulses with each other, vehicle cells, passenger,
+loose spheres, floor and platen. The split-disabled pair keeps ordinary
+bond damage and all other contact rules. Inactive slots do no contact
+or integration work. This fixture does not cover arbitrary refinement
+depth, multiple concurrent parent splits or calibrated fracture stress.
+
+#### Acceptance and known limits
+
+Require zero sampled escape of all 15 sphere envelopes across six moving
+outer planes. These also enclose the intervening capsule envelopes.
+Reject any sampled angle violation of 8 degrees or more, neck angle
+outside 150–178 degrees, torso strain reaching 4%, or maximum recorded
+node, capsule or child overlap reaching 40 mm. Depth records cover
+discrete pre-solve substeps, including child-to-cell and sibling pairs.
+The overlap limit is coarse relative to child radii. Report the measured
+values and do not infer a continuous no-penetration guarantee. Contacts
+use spheres and capsules, without box-face fidelity, continuous collision
+detection or general self-contact between all chassis cells.
+
+Require unit wheel orientations, wheel contact and rotation, positive
+node and interior capsule impulses, material ownership within 1e-6 kg,
+exact birth witnesses, a complete octet and child contact in the split
+case only. The symmetric offsets and identical inherited velocity
+preserve centre of mass, momentum and kinetic energy at activation.
+Energy includes angular spring, wheel rotation and gravitational change
+relative to launch. The 2.5% excess bound and 0.1% normalized momentum
+bound remain. Only audit counters are removed before comparing physical
+digests. The browser reports all 240 frame samples for independent review.

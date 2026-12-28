@@ -4,10 +4,16 @@ import { makeScene, BARRIER } from "./crash.js";
 import { requestSceneDevice } from "./crash-gpu.js";
 import { runBenchmark } from "./benchmark.js";
 
+import {
+  cabinSetup,
+  fractureCode,
+  rollingShader,
+  auditCabin,
+} from "./cabin.js";
 const stride = 32,
   subdivisions = 16,
   speed = 10;
-export function impactMesh(articulated = false) {
+export function impactMesh(articulated = false, coupled) {
   const s = makeScene(speed);
   const occupant = new Set(articulated ? [...s.torsoIds, s.nodes.head] : []);
   if (articulated) {
@@ -38,12 +44,17 @@ export function impactMesh(articulated = false) {
     for (const link of s.bonds)
       if (occupant.has(link.a) || occupant.has(link.b)) link.kind = 4;
   }
+  const model = coupled && cabinSetup(s, occupant, coupled);
   const cells = [],
     tiles = [],
     groups = new Map(),
     ids = new Map();
   for (const [id, b] of s.particles.entries()) {
-    if (!occupant.has(id) && (!b.shape || (b.group !== 1 && b.group !== 3)))
+    if (
+      !model?.extras.has(id) &&
+      !occupant.has(id) &&
+      (!b.shape || (b.group !== 1 && b.group !== 3))
+    )
       continue;
     // Spatial 0.8 m tiles. Keep a detachable panel in its own group.
     const key =
@@ -106,6 +117,7 @@ export function impactMesh(articulated = false) {
     wall: BARRIER.lo[0],
     rig: articulated
       ? {
+          cabin: model?.resolve(ids),
           rest: Math.acos(s.angles.find((a) => a.name === "neck").restCos),
           torso: s.torsoIds.map((i) => ids.get(i)),
           head: ids.get(s.nodes.head),
@@ -147,14 +159,14 @@ struct Params {
 @group(0) @binding(7) var<storage,read_write> jobs:array<u32>;
 @group(0) @binding(8) var<storage,read_write> commands:array<u32>;
 
-var<workgroup> activeCount:atomic<u32>;
+${articulated?.cabin ? fractureCode(articulated.cabin) : ""}var<workgroup> activeCount:atomic<u32>;
 // This fixture has independent shells and one static plane. Common
 // translation is exact until first contact. Sweep the entire next frame
 // and wake the whole connected shell before evaluating any of its bonds.
 @compute @workgroup_size(16) fn classify(@builtin(local_invocation_index) i:u32){
  if(i<u.copies){
   let prev=pose[i];let end=prev.x+f32(u.span);let shift=u.speed*(end*u.dt);
-  let wake=u.full!=0u || prev.w>0.0 || (i<u.loaded && u.front+shift>=u.wall-.00001);
+  let wake=${articulated?.cabin ? "true || " : ""}u.full!=0u || prev.w>0.0 || (i<u.loaded && u.front+shift>=u.wall-.00001);
   let count=prev.w+select(0.0,f32(u.span),wake);
   pose[i]=vec4f(end,shift,end-count,count);
   if(wake){let slot=atomicAdd(&activeCount,1u);jobs[slot]=i;}
@@ -177,7 +189,7 @@ var<workgroup> activeCount:atomic<u32>;
  var audit=response[key].audit;
  audit.y+=1.0;
  var force=vec3f(0);
- if(h>=0.0){
+${articulated?.cabin ? " if((a==parentId||b==parentId)&&breaking()){h= -1.;}" : ""} if(h>=0.0){
   let delta=state[b].d.xyz-state[a].d.xyz;
   let dv=state[b].v.xyz-state[a].v.xyz;
   if(h!=0.0 || any(delta!=vec3f(0)) || any(dv!=vec3f(0))){
@@ -198,7 +210,7 @@ var<workgroup> activeCount:atomic<u32>;
    }
    if(h>=0.0){
     let stiffness=select(select(90000.0,45000.0,kind==2u),9000.0,kind==1u)*link.data.y;
-    force=axis*(stiffness*(len-natural)+${articulated ? "select(45.0,240.0,kind==4u)" : "45.0"}*rate);
+    force=axis*(stiffness*(len-natural)+${articulated?.cabin ? "select(45.0,110.0,kind==4u)" : articulated ? "select(45.0,240.0,kind==4u)" : "45.0"}*rate);
    }
   }
  }
@@ -221,9 +233,9 @@ var<workgroup> activeCount:atomic<u32>;
   state[id].history[j]=r.forceHistory.w;
   stats.z=max(stats.z,r.audit.x);
  }
- var vel=state[id].v.xyz+force*(u.dt/cell.y);
-${rigid ? " vel-=kick[i].xyz/cell.y;" : ""} var offset=state[id].d.xyz+vel*u.dt;
-${rigid ? floorShader : ""} let overlap=cell.x+shift+offset.x-u.wall;
+${articulated?.cabin ? " if(!live(i)){state[id].v.w=count;return;}" : ""} var vel=state[id].v.xyz+force*(u.dt/cell.y);
+${rigid ? " vel-=kick[i].xyz/cell.y;" : ""}${articulated?.cabin ? " vel.y-=9.81*u.dt;" : ""} var offset=state[id].d.xyz+vel*u.dt;
+${articulated?.cabin ? rollingShader(articulated.cabin) : rigid ? floorShader : ""} let overlap=cell.x+shift+offset.x-u.wall;
  if(copy<u.loaded&&overlap>0.0){
   stats.x+=cell.y*max(0.0,vel.x+u.speed);
   stats.y+=1.0;stats.w=max(stats.w,overlap);
@@ -231,7 +243,7 @@ ${rigid ? floorShader : ""} let overlap=cell.x+shift+offset.x-u.wall;
   offset.x-=overlap;
  }
  state[id].stats=stats;
- state[id].d=vec4f(offset,0);
+ state[id].d=vec4f(offset,${articulated?.cabin ? "state[id].d.w" : "0"});
  state[id].v=vec4f(vel,count);
 }
 ${rigid ? rigidShader(legacy, articulated) : ""}`;
@@ -240,7 +252,7 @@ export function impactWords(mesh, copies) {
   return (
     copies * (mesh.cells.length * stride + mesh.edges * 8 + 4) +
     (mesh.balls?.length ?? 0) +
-    (mesh.journal ? 192 : 0)
+    (mesh.journal ? (mesh.rig?.cabin ? 248 : 192) : 0)
   );
 }
 export function auditImpact(
@@ -288,7 +300,7 @@ export function auditImpact(
     const front = Math.max(...tiles.map((t) => t.front));
     const span = subdivisions * 2;
     let expected = 0;
-    if (reference) expected = steps;
+    if (reference || mesh.rig?.cabin) expected = steps;
     else if (c < loaded) {
       const first = Math.ceil(
         ((wall - front - (mesh.lead ?? 0) - 0.00001) * 120) / (speed * 2),
@@ -304,7 +316,30 @@ export function auditImpact(
       const a = base + i * stride,
         b = cells[i];
       if (data[a + 7] !== n) throw Error("Missing cell wake");
-      mass += b.m;
+      const cabin = mesh.rig?.cabin;
+      const active =
+        !cabin ||
+        !(
+          (i === cabin.parent && data[a + 3] < 0) ||
+          (i >= cabin.first && data[a + 3] === 0)
+        );
+      if (active) mass += b.m;
+      if (cabin && active) {
+        momentum[1] += (b.m * 9.81 * ticks) / 120;
+        energy += b.m * 9.81 * data[a + 1];
+      }
+      if (cabin?.wheels.includes(i)) {
+        const jx = data[a + 18],
+          jz = data[a + 19];
+        momentum[0] -= jx;
+        momentum[2] -= jz;
+        energy +=
+          0.2 *
+          b.m *
+          ((speed - (2.5 * jx) / b.m) ** 2 +
+            ((2.5 * jz) / b.m) ** 2 -
+            speed ** 2);
+      }
       if (mesh.balls) {
         momentum[1] -= data[a + 30];
         witness += data[a + 31];
@@ -317,12 +352,17 @@ export function auditImpact(
       peakCorrection = Math.max(peakCorrection, data[a + 11]);
       for (let k = 0; k < 3; k++) {
         const v = data[a + 4 + k] + (k === 0 ? speed : 0);
+        if (!active) continue;
         momentum[k] += b.m * v;
         energy += 0.5 * b.m * v * v;
         if (c >= loaded && (data[a + k] !== 0 || data[a + 4 + k] !== 0))
           throw Error("Free-flight drift");
       }
-      if (c < loaded && b.p[0] + b.r + translation + data[a] > wall + 1e-5)
+      if (
+        active &&
+        c < loaded &&
+        b.p[0] + b.r + translation + data[a] > wall + 1e-5
+      )
         throw Error("Wall penetration");
       for (let j = 0; j < links[i].length; j++) {
         const edge = links[i][j],
@@ -414,9 +454,11 @@ export function auditImpact(
           180) /
         Math.PI;
       energy +=
-        240 * ((fields.neckDegrees * Math.PI) / 180 - mesh.rig.rest) ** 2;
+        (mesh.rig.cabin ? 650 : 240) *
+        ((fields.neckDegrees * Math.PI) / 180 - mesh.rig.rest) ** 2;
       fields.headVelocityX = data[head * stride + 4] + speed;
       if (
+        !mesh.rig.cabin &&
         !fields.primaryShellHits &&
         !hits &&
         (fields.headVelocityX !== speed || fields.torsoStrain > 1e-10)
@@ -443,6 +485,8 @@ export function auditImpact(
       )
         throw Error("Rig response " + JSON.stringify(fields));
     }
+    if (mesh.rig?.cabin)
+      Object.assign(fields, auditCabin(data, mesh, ticks, mass));
     impulse += wallImpulse;
     contacts += hits;
     momentumError = Math.max(
@@ -575,14 +619,17 @@ function engine(device, pipe, mesh, copies, loaded, reference, work, trace) {
       resources.push(balls, buffer(mesh.cells.length * 16, STORAGE));
       read.push(balls);
       if (mesh.journal) {
-        const journal = buffer(192 * 4, STORAGE | COPY_SRC);
+        const journal = buffer(
+          (mesh.rig?.cabin ? 248 : 192) * 4,
+          STORAGE | COPY_SRC,
+        );
         resources.push(journal);
         read.push(journal);
       }
     }
     const groups = [
       [5, 6, 7, 8],
-      [0, 1, 3, 5, 7],
+      [0, 1, 3, 5, 7, ...(mesh.rig?.cabin ? [6] : [])],
       [0, 1, 2, 4, 5, 6, 7, ...(mesh.balls ? [10] : [])],
       ...(mesh.balls
         ? [[0, 2, 5, 6, 9, 10, ...(mesh.journal ? [11] : [])]]
@@ -733,11 +780,20 @@ export async function benchmarkC5RigidImpact({
 export async function diagnoseC5GroundTorque({ reference = false } = {}) {
   return runImpact({ reference }, false, true);
 }
+export async function benchmarkC5Cabin({
+  split = true,
+  reference = false,
+  onProgress,
+} = {}) {
+  if (typeof split !== "boolean") throw new RangeError("Invalid subdivision");
+  return runImpact({ reference, onProgress }, false, false, true, { split });
+}
 async function runImpact(
   { copies = 1, loadedFraction = 1, reference = false, onProgress } = {},
   miss,
   legacyDiagnostic = false,
   articulated = false,
+  coupled,
 ) {
   if (
     !Number.isInteger(copies) ||
@@ -752,12 +808,16 @@ async function runImpact(
   if (onProgress !== undefined && typeof onProgress !== "function")
     throw new TypeError("Invalid progress callback");
   const loaded = Math.round(copies * loadedFraction),
-    mesh = impactMesh(articulated),
+    mesh = impactMesh(articulated, coupled),
     work = {},
     trace = [];
   if (miss !== undefined) {
     rigidSetup(mesh, miss);
     mesh.journal = !legacyDiagnostic;
+    if (coupled) {
+      mesh.balls[32] = 0;
+      mesh.balls[34] = 2.75;
+    }
     if (legacyDiagnostic)
       mesh.lead = mesh.wall - (mesh.balls[0] - mesh.balls[3]);
   }
@@ -847,7 +907,9 @@ async function runImpact(
       values[i + 2] = 0;
       values[i + 3] = 0;
     }
-    if (mesh.journal) values.fill(0, values.length - 64);
+    if (mesh.journal)
+      values.fill(0, p + 4 * copies + 192, p + 4 * copies + 256);
+    if (coupled) values[values.length - 50] = 0;
     const digest = await crypto.subtle.digest("SHA-256", bytes);
     const stateSha256 = Array.from(new Uint8Array(digest), (b) =>
       b.toString(16).padStart(2, "0"),
@@ -855,6 +917,7 @@ async function runImpact(
     return {
       ...result,
       ...(mesh.balls ? { miss, articulated } : {}),
+      ...coupled,
       trace,
       copies,
       loaded,

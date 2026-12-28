@@ -203,3 +203,67 @@ test("floor oracle rejects wrong direction and excessive friction", async () => 
   assert.ok(auditFloor(b, 0.002, -0.02).uncapped);
   assert.throws(() => auditFloor(b, 1, -35), /floor impulse/);
 });
+
+test("coupled C5 contains the complete passenger, four wheels and one conservative octet", () => {
+  const m = impactMesh(true, { split: true });
+  const { first, parent, capsules, wheels } = m.rig.cabin;
+  assert.equal(capsules.length, 14);
+  assert.equal(wheels.length, 4);
+  const kids = m.cells.slice(first);
+  assert.equal(kids.length, 8);
+  const b = m.cells[parent];
+  for (const k of kids) {
+    assert.equal(k.m * 8, b.m);
+    assert.equal(k.r * 2, b.r);
+  }
+  for (const axis of [0, 1, 2])
+    assert.ok(
+      Math.abs(kids.reduce((a, c) => a + c.p[axis] / 8, 0) - b.p[axis]) < 1e-10,
+    );
+});
+
+test("cabin audit rejects missing children, altered birth velocity and uncontained passenger", async () => {
+  const { auditCabin } = await import("../src/scenes/cabin.js");
+  const m = impactMesh(true, { split: true });
+  const { parent, first, wheels, start } = m.rig.cabin;
+  const mass = m.cells.slice(0, first).reduce((a, c) => a + c.m, 0);
+  const data = new Float32Array(m.cells.length * 32 + 248);
+  const check = () => auditCabin(data, m, 2, mass);
+  for (const wheel of wheels) data[wheel * 32 + 24] = 1;
+  assert.equal(check().children, 0);
+  assert.throws(() => auditCabin(data, m, 2, mass + 1), /ownership/);
+  data[32 * parent + 3] = -1;
+  assert.throws(check, /octet/);
+  for (let i = first; i < first + 8; i++) data[i * 32 + 3] = 1;
+  assert.equal(check().children, 8);
+  data[data.length - 1] = 0.01;
+  assert.throws(check, /birth/);
+  data[data.length - 1] = 0;
+  data[start * 32 + 2] = 3;
+  assert.throws(check, /contact limit/);
+  data[start * 32 + 2] = 0;
+  data[32 * parent + 4] = -8;
+  assert.throws(check, /Unloaded/);
+  data[32 * parent + 4] = 0;
+  data[wheels[0] * 32 + 24] = 0;
+  assert.throws(check, /orientation/);
+  assert.throws(
+    () => auditCabin(data, impactMesh(true, { split: false }), 2, mass),
+    /ownership/,
+  );
+});
+
+test("cabin solver only uses the supported one-group layout", async () => {
+  const { benchmarkC5Cabin } = await import("../src/scenes.js");
+  await assert.rejects(benchmarkC5Cabin({ split: 0 }), /subdivision/);
+  const m = impactMesh(true, { split: false });
+  const { first, start, wheels, capsules } = m.rig.cabin;
+  assert.ok(m.cells.length <= 256);
+  assert.deepEqual(wheels, [191, 192, 193, 194]);
+  for (const id of wheels) assert.equal(m.links[id].length, 4);
+  assert.equal(first + 8, m.cells.length);
+  for (const [a, b, r] of capsules) {
+    assert.ok(a >= start && a < start + 15 && b >= start && b < start + 15);
+    assert.ok(r <= Math.min(m.cells[a].r, m.cells[b].r));
+  }
+});

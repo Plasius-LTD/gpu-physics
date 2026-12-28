@@ -92,3 +92,14 @@ and the three angular gradients use the existing exchange phase. This
 avoids a serial passenger pass and lets the supports feel the load.
 The optional fixture measures compliant motion only. It does not replace
 the full crash reference or its contact and fracture checks.
+
+P is a separate, opt-in coupled cabin experiment. Use one exchange group
+for the current bounded shell so reciprocal passenger and child impulses
+can be accumulated without an additional global solver stage. Allocate
+one octet up front. A swept impact retires the parent and releases its
+adjacency before children exchange impulses. Gravity prevents translating
+the entire shell as an idle component. Local passenger bounds, dormant
+children and empty loose-contact reductions remain eligible for pruning.
+Tests pin the supported topology. A general multi-vehicle extension will
+need a partitioned queue with explicit cross-group ownership. See the
+coupled cabin design for proxy geometry and numerical acceptance.

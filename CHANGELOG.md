@@ -8,6 +8,8 @@
 
 ## [Unreleased]
 
+- Add opt-in C5 coupled cabin, limb and child contact benchmark with a no-split control (#48).
+
 - Couple a separate six-point torso and compliant neck fixture to the loaded seat through reciprocal braces (#48).
 
 - Derive rolling spin from angular momentum, audit against ground impulses, prune empty reductions and retain the N diagnostic (#48).

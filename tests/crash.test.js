@@ -464,3 +464,13 @@ test("floor controls reject a suppressed GPU and release their storage",async t=
  await assert.rejects(verifyRollingFloor(),/floor impulse/);
  assert.ok(buffers.length&&buffers.every(b=>b.destroyed));
 });
+
+test("coupled controls reject no-op dispatch before any measured frame",async t=>{
+ const {benchmarkC5Cabin}=await import("../src/scenes.js");
+ const {device,buffers,calls}=noOpDevice(t);
+ device.queue.onSubmittedWorkDone=async()=>{};
+ device.createComputePipelineAsync=async({compute})=>({name:compute.entryPoint,getBindGroupLayout(){}});
+ await assert.rejects(benchmarkC5Cabin(),/clock/);
+ assert.equal(calls.groups.length,970);
+ assert.ok(buffers.length&&buffers.every(b=>b.destroyed));
+});
