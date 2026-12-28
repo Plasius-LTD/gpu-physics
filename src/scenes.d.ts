@@ -441,3 +441,21 @@ export function benchmarkC5Cabin(options?:{
   reference?:boolean;
   onProgress?:(progress:BenchmarkProgress)=>void;
 }): Promise<C5CabinBenchmark>;
+
+export interface CabinRecording {
+ adapter:AdapterDetails;
+ software:boolean;
+ reference:boolean;
+ split:boolean;
+ unconstrained:boolean;
+ hz:60;
+ wall:number;
+ bodies:{r:number;kind:"wheel"|"shell"|"passenger"|"child"|"sphere";material:string}[];
+ capsules:[number,number,number][];
+ rotating:number[];
+ frames:{xyz:(Vec3|null)[];rotation:number[][];row:C5CabinFrame|null}[];
+ stages:{frame:number;contacts:number;candidateVisits:number;projections:number;childHits:number;capsuleHits:number;work:Record<string,{dispatches:number;groups:number;gpuMs:number|null}>}[];
+ stateSha256:string;
+}
+/** Independent 60 Hz capture. unconstrained restores the prior child impulse for comparison. */
+export function captureC5Cabin(options?:{split?:boolean;reference?:boolean;profile?:boolean;unconstrained?:boolean}):Promise<CabinRecording>;

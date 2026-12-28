@@ -103,3 +103,12 @@ children and empty loose-contact reductions remain eligible for pruning.
 Tests pin the supported topology. A general multi-vehicle extension will
 need a partitioned queue with explicit cross-group ownership. See the
 coupled cabin design for proxy geometry and numerical acceptance.
+
+Q uses an exact prefix of common motion followed by a monotonic wake
+front for endpoint gathering. The same bond owner records its first
+response and wakes both endpoints. Contact masks are rebuilt locally.
+This preserves force propagation without relying on net island impulse
+as evidence of low local stress. Exhaustive mode remains the comparison.
+The bounded wall response has its own prior-law control. Replay and
+per-stage diagnostics use separate mapped runs to avoid instrumenting
+resident acceptance. The host draws recorded transforms only.

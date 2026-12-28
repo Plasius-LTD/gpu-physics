@@ -544,7 +544,7 @@ and compliant diagonal stays at 0.45 for missing angular chords.
 Rig damping is 110 N s/m. The neck angular spring uses 1300 N m/rad
 and 11 N m s/rad. These are numerical fixture parameters.
 
-Gravity now acts on the full assembly. The structural graph therefore
+Gravity acts on the full assembly. In the P reference the structural graph
 stays awake from the first substep. Distinct rolling supports use solid
 sphere inertia, initial spin matching 10 m/s and a floor friction cap
 of 0.55 times normal impulse. Integrated ground impulses give angular
@@ -565,7 +565,7 @@ cover the ends. The opposite cell impulse and signed integer endpoint
 sums (2²⁰ units per N s) avoid order-dependent float atomics. The
 workgroup handles the tiny remaining quantization error through the
 ordinary momentum audit, with no correction to readback. The regular
-ball reduction can still skip empty work. The cabin uses 97 encoded
+ball reduction can still skip empty work. The P baseline uses 97 encoded
 dispatches per displayed frame. Candidate visits count cell scans
 entering passenger narrow phase, not actual contacts or total GPU work.
 
@@ -604,3 +604,56 @@ Energy includes angular spring, wheel rotation and gravitational change
 relative to launch. The 2.5% excess bound and 0.1% normalized momentum
 bound remain. Only audit counters are removed before comparing physical
 digests. The browser reports all 240 frame samples for independent review.
+
+### Q · Local response, work and replay
+
+An exposed child has radius 57.5 mm. A forward impulse into a child
+already touching the platen cannot accelerate it freely through the
+platen. Remove the blocked normal component from its contribution to
+inverse mass. Apply the same rule to a downward load at the floor.
+Limit the velocity bias to 3 m/s and retain at least 35% of the free
+inverse mass to bound the impulse in the simultaneous contact gather.
+This is a discrete approximation. A stronger response ejected debris
+and violated the isolated secondary-body control. The existing 40 mm
+failure threshold is unchanged. Report depth relative to radius as well
+as millimetres. A passing threshold can still hide substantial compression.
+Use `captureC5Cabin({unconstrained:true})` to restore P's free-child
+impulse rule with the rest of Q unchanged. Compare peak depths, impulse
+transfer, confinement, energy, momentum, release time and mass. Separately
+disable subdivision with `split:false`.
+
+Only the known initial uniform launch qualifies for the shared translation.
+Bound its duration by semi-implicit gravity drop, floor clearance and the
+earliest possible longitudinal contact with either sphere or the platen.
+Retain all 32 increments and wheel quaternion updates. The first three
+display frames use one dispatch each. Thereafter every edge checks its
+endpoints each substep. Its first strain, history change or force wakes
+both incident gathers permanently. Zero-response regions can still
+receive external impulses, gravity, support and fracture. A kick changes
+the next frozen evaluation and propagates across edges without a force
+threshold. This skips incident reads but still launches the cell lanes
+and does not put previously stressed panels back to sleep. The workload
+remains 97 dispatches on each supported frame.
+
+Rebuild three wrapped 64-bin axis masks in the exchange group every
+substep. Insert passenger spheres, swept segment extents between the
+current two capsule endpoints and live children with conservative partner
+radii and a margin. Intersect axis masks, then visit set bits in original
+order. Aliasing can add work. This is spatial pruning at the current
+substep, without time-of-impact detection. Candidate visits count cell
+lanes entering passenger narrow phase, not individual pairs. Compare
+physical traces and final digests against `reference:true`, which disables
+flight, gather selection and spatial pruning. Ignore only work counters,
+including the first-response ordinal and incident read counts.
+
+`captureC5Cabin()` maps each displayed frame with world positions in
+metres, nullable retired or dormant slots, wheel and sphere orientations,
+geometry and audited rows. The viewer selects recorded frames without
+interpolating. The initial rest frame has no audit. Use `profile:true`
+separately to split 25 selected frames into individual passes, recording
+dispatches and workgroups per stage with local work counts. The profile
+covers approach, impact and late motion. Timestamp sums are diagnostic
+and include pass effects. Software, unknown fallback status and missing
+timestamp-query yield null times. Compare the uninstrumented mapped
+capture with the profiled capture before interpreting it. Only normal
+resident real-device benchmarks qualify the two-tick p95 target.

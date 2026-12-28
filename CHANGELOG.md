@@ -8,6 +8,8 @@
 
 ## [Unreleased]
 
+- Add cabin capture, stage diagnostics, conservative flight and force-gather selection, and bounded response for wall-supported children (#48).
+
 - Add opt-in C5 coupled cabin, limb and child contact benchmark with a no-split control (#48).
 
 - Couple a separate six-point torso and compliant neck fixture to the loaded seat through reciprocal braces (#48).

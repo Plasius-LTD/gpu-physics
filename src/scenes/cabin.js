@@ -67,23 +67,35 @@ export const releaseShader = `
    }
  }
  storageBarrier();
- if(i==0u){
-   var lo=vec3f(1e20);var hi= -lo;
-   for(var j=person;j<person+15u;j++){
-    let c=centre(j);let r=vec3f(radius(j)+.0001);
-    lo=min(lo,c-r);hi=max(hi,c+r);
-   }
-   nearMin=lo;nearMax=hi;
- }
+ if(u.full==0u && i<111u){markBins(i/3u,i%3u);}
  workgroupBarrier();
 `;
 
-export function contactShader({ start, first, capsules }) {
+export function contactShader({ start, first, capsules, unconstrained }) {
   return `
 const person=${start}u;
 const links=array<vec3f,14>(${capsules.map(([a, b, r]) => "vec3f(" + a + ".," + b + ".," + r + ")").join(",")});
-var<workgroup> nearMin:vec3f;
-var<workgroup> nearMax:vec3f;
+// Three axes, two bitsets per bin. Wrapped bins add only false positives.
+var<workgroup> bins:array<atomic<u32>,384>;
+fn cellBin(x:f32)->i32{return i32(floor(x*8.));}
+fn markBins(shape:u32,axis:u32){
+ let child=shape>=29u;
+ if(child&&state[parentId].d.w==0.){return;}
+ var a=person+shape;var b=a;var r=0.;
+ if(child){a=firstChild+shape-29u;b=a;r=radius(a);}
+ else if(shape>=15u){let link=links[shape-15u];a=u32(link.x);b=u32(link.y);r=link.z;}
+ else{r=radius(a);}
+ let p=centre(a)[axis];let q=centre(b)[axis];
+ let margin=r+select(.2091,.4001,child);
+ let lo=cellBin(min(p,q)-margin);let hi=min(lo+63,cellBin(max(p,q)+margin));
+ let base=axis*64u+select(0u,192u,child);
+ let bit=1u<<select(shape,shape-29u,child);
+ for(var j=lo;j<=hi;j++){atomicOr(&bins[base+(u32(j)&63u)],bit);}
+}
+fn mask(p:vec3f,base:u32)->u32{
+ let v=vec3u(vec3i(floor(p*8.)))&vec3u(63u);
+ return atomicLoad(&bins[base+v.x])&atomicLoad(&bins[base+64u+v.y])&atomicLoad(&bins[base+128u+v.z]);
+}
 var<workgroup> reaction:array<atomic<i32>,69>;
 var<workgroup> counts:array<atomic<u32>,7>;
 fn centre(i:u32)->vec3f{return nodes[u.cells+i].xyz+state[i].d.xyz;}
@@ -112,7 +124,17 @@ fn pointContact(i:u32,a:u32,b:u32,r:f32,kind:u32)->vec3f{
  atomicMax(&counts[3u+kind],bitcast<u32>(depth));
  let v=mix(state[a].v.xyz,state[b].v.xyz,t)-state[i].v.xyz;
  let inv=1./nodes[i].y+(1.-t)*(1.-t)/nodes[a].y+t*t/nodes[b].y;
- let j=.7*max(0.,select(.18,.35,kind==2u)*depth/u.dt-dot(v,n))/inv;
+ var j=.7*max(0.,select(.18,.35,kind==2u)*depth/u.dt-dot(v,n))/inv;
+ if(${!unconstrained}&&kind==2u&&i<firstChild){
+  // A child against the platen cannot absorb another forward impulse.
+  // Eliminate only the constrained directions of its inverse mass.
+  let shift=u.speed*((pose[0].z+state[i].v.w)*u.dt);
+  let wall=n.x>0. && p.x+shift+r>=u.wall-.00002;
+  let ground=n.y<0. && p.y<=r+.00002;
+  let free=vec3f(select(n.x,0.,wall),select(n.y,0.,ground),n.z);
+  let effective=1./nodes[i].y+dot(free,free)/nodes[a].y;
+  if(wall||ground){j=.7*max(0.,min(3.,.25*depth/u.dt)-dot(v,n))/max(effective,.35*inv);}
+ }
  if(j<=0.){return vec3f(0);}
  atomicAdd(&counts[kind],1u);
  let f=n*j;
@@ -121,15 +143,21 @@ fn pointContact(i:u32,a:u32,b:u32,r:f32,kind:u32)->vec3f{
 }
 fn localContacts(i:u32)->vec3f{
  var sum=vec3f(0);
- // Every capsule radius is bounded by each endpoint radius.
- let p=centre(i);let extent=vec3f(radius(i));
- if((i<191u || i>=firstChild)&&(u.full!=0u||(all(p+extent>=nearMin)&&all(p-extent<=nearMax)))){
-  atomicAdd(&counts[6],1u);
-  for(var j=person;j<person+15u;j++){sum+=pointContact(i,j,j,radius(j),0u);}
-  for(var j=0u;j<14u;j++){let l=links[j];sum+=pointContact(i,u32(l.x),u32(l.y),l.z,1u);}
+ let p=centre(i);
+ if(i<191u||i>=firstChild){
+  var m=select(mask(p,0u),0x1fffffffu,u.full!=0u);
+  if(m!=0u){atomicAdd(&counts[6],1u);}
+  while(m!=0u){
+   let j=firstTrailingBit(m);m=m&(m-1u);
+   if(j<15u){sum+=pointContact(i,person+j,person+j,radius(person+j),0u);}
+   else{let l=links[j-15u];sum+=pointContact(i,u32(l.x),u32(l.y),l.z,1u);}
+  }
  }
  if(state[parentId].d.w<0. && (i<person||i>=person+15u)){
-  for(var j=max(firstChild,i+1u);j<u.cells;j++){sum+=pointContact(i,j,j,radius(j),2u);}
+  var m=select(mask(p,192u),255u,u.full!=0u);
+  while(m!=0u){let j=firstChild+firstTrailingBit(m);m=m&(m-1u);
+   if(j>i){sum+=pointContact(i,j,j,radius(j),2u);}
+  }
  }
  return sum;
 }
@@ -319,4 +347,56 @@ export function auditCabin(data, mesh, ticks, mass) {
   )
     throw Error("Missing coupled response " + JSON.stringify(result));
   return result;
+}
+
+// Only the known common-velocity launch is eligible. After first support
+// the entire coupled shell is a conservative fallback for stress transfer.
+export function freeFrames(mesh) {
+  const gap = Math.min(...mesh.cells.map((b) => b.p[1] - b.r));
+  const distance =
+    Math.min(
+      mesh.wall,
+      mesh.balls[0] - mesh.balls[3],
+      mesh.balls[32] - mesh.balls[35],
+    ) - Math.max(...mesh.tiles.map((t) => t.front));
+  let frames = 0;
+  while (frames < 240) {
+    const steps = (frames + 1) * 32;
+    if (
+      (9.81 * steps * (steps + 1)) / (2 * 1920 ** 2) >= gap - 0.0001 ||
+      (10 * steps) / 1920 >= distance - 0.0001
+    )
+      break;
+    frames++;
+  }
+  return frames;
+}
+
+export function flightShader(cabin) {
+  return `
+var<workgroup> carrier:vec3f;
+@compute @workgroup_size(256) fn flight(@builtin(local_invocation_index) i:u32){
+ if(i==0u){
+   let end=pose[0].x+32.;pose[0]=vec4f(end,u.speed*(end*u.dt),0,end);
+   var y=state[0].d.y;var v=state[0].v.y;
+   for(var j=0u;j<32u;j++){v-=9.81*u.dt;y+=v*u.dt;}
+   carrier=vec3f(y,v,end);
+ }
+ workgroupBarrier();
+ if(i<u.cells){
+  let end=carrier.z; if(i<firstChild){state[i].d.y=carrier.x;state[i].v.y=carrier.y;}
+  state[i].v.w=end;
+  if(i>=${cabin.wheels[0]}u && i<=${cabin.wheels[3]}u){
+   let omega=vec3f(0.,0.,-u.speed/nodes[u.cells+i].w);
+   var q=vec4f(state[i].history[9],state[i].history[10],state[i].history[11],state[i].history[12]);
+   if(end==32.){q.w=1.;}
+   for(var j=0u;j<32u;j++){
+    q=normalize(q+.5*u.dt*vec4f(omega*q.w+cross(omega,q.xyz),-dot(omega,q.xyz)));
+    state[i].history[13]+=length(omega)*u.dt;
+   }
+   for(var k=0u;k<4u;k++){state[i].history[9u+k]=q[k];}
+  }
+ }
+}
+`;
 }

@@ -395,3 +395,11 @@ coupled shell, wheel supports, passenger and loose bodies. Run again with
 with `reference:true` on the same device. See the [design](docs/design/scenes.md)
 for proxy shapes, numerical limits and the physical comparison protocol.
 This is an experimental mechanical test, with no injury calibration.
+
+`captureC5Cabin()` records the rest pose and 240 mapped display frames.
+Serve [cabin.html](tests/browser/cabin.html) beside a browser bundle of
+the installed scenes entry exported as `window.api`. Choose Record,
+then open its JSON in [replay.html](tests/browser/replay.html). Use
+Record with stage timings for a separate, instrumented run. Use Prior
+child response to repeat the original wall-contact law. See the design
+before interpreting the remaining overlap or timing a run.

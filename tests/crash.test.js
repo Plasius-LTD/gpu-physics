@@ -471,6 +471,41 @@ test("coupled controls reject no-op dispatch before any measured frame",async t=
  device.queue.onSubmittedWorkDone=async()=>{};
  device.createComputePipelineAsync=async({compute})=>({name:compute.entryPoint,getBindGroupLayout(){}});
  await assert.rejects(benchmarkC5Cabin(),/clock/);
- assert.equal(calls.groups.length,970);
+ assert.equal(calls.groups.length,3+7*97);
  assert.ok(buffers.length&&buffers.every(b=>b.destroyed));
+});
+
+test("cabin recording refuses invalid options and a suppressed backend",async t=>{
+ const {captureC5Cabin}=await import("../src/scenes.js");
+ for(const key of ["profile","split","unconstrained"])assert.throws(()=>captureC5Cabin({[key]:1}),/Invalid recording/);
+ const {device,buffers}=noOpDevice(t);
+ device.queue.onSubmittedWorkDone=async()=>{};
+ device.createComputePipelineAsync=async({compute})=>({name:compute.entryPoint,getBindGroupLayout(){}});
+ await assert.rejects(captureC5Cabin(),/clock/);
+ assert.ok(buffers.length&&buffers.every(b=>b.destroyed));
+});
+
+test("cabin profile resolves timestamp pairs and frees independent query resources",async t=>{
+ const {recordCabin}=await import("../src/scenes/cabin-replay.js");
+ const {impactMesh}=await import("../src/scenes/impact.js");
+ const {rigidSetup}=await import("../src/scenes/rigid-impact.js");
+ const mesh=impactMesh(true,{split:true});
+ rigidSetup(mesh,false);
+ const {device,buffers}=noOpDevice(t);
+ let disposed=false;
+ device.features=new Set(["timestamp-query"]);
+ device.createQuerySet=()=>({destroy:()=>{disposed=true}});
+ device.createCommandEncoder=()=>({resolveQuerySet(){},copyBufferToBuffer(){},finish(){}});
+ device.queue.submit=()=>{};
+ const data=new Float32Array(32*mesh.cells.length+8*mesh.edges+68);
+ const run={capture:async(a,b,c,p)=>{
+   if(p.stage){
+    assert.equal(p.stage("classify",1).timestampWrites.endOfPassWriteIndex,1);
+    assert.equal(p.stage("advance",4).timestampWrites.beginningOfPassWriteIndex,2);
+   }
+   p.record(data,{children:0,contacts:0,candidateVisits:0,projections:0,childHits:0,capsuleHits:0});
+ }};
+ const rec=await recordCabin({device,details:{isFallbackAdapter:false}},mesh,run,false,true,()=> "digest");
+ assert.equal(rec.stages[0].work.advance.gpuMs,0);
+ assert.ok(disposed&&buffers.every(b=>b.destroyed));
 });

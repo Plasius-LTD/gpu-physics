@@ -1,3 +1,4 @@
+import { recordCabin } from "./cabin-replay.js";
 // Opt-in C5 structural impact fixture. Positions are displacements from a
 // translating rest frame. Every nonzero local motion stays refined.
 import { makeScene, BARRIER } from "./crash.js";
@@ -6,6 +7,8 @@ import { runBenchmark } from "./benchmark.js";
 
 import {
   cabinSetup,
+  flightShader,
+  freeFrames,
   fractureCode,
   rollingShader,
   auditCabin,
@@ -157,7 +160,7 @@ struct Params {
 @group(0) @binding(5) var<uniform> u:Params;
 @group(0) @binding(6) var<storage,read_write> pose:array<vec4f>;
 @group(0) @binding(7) var<storage,read_write> jobs:array<u32>;
-@group(0) @binding(8) var<storage,read_write> commands:array<u32>;
+@group(0) @binding(8) var<storage,read_write> commands:array<u32>;${articulated?.cabin ? "@group(0) @binding(12) var<storage,read_write> awake:array<atomic<u32>>;" : ""}
 
 ${articulated?.cabin ? fractureCode(articulated.cabin) : ""}var<workgroup> activeCount:atomic<u32>;
 // This fixture has independent shells and one static plane. Common
@@ -214,7 +217,16 @@ ${articulated?.cabin ? " if((a==parentId||b==parentId)&&breaking()){h= -1.;}" : 
    }
   }
  }
- response[key]=Response(vec4f(force,h),audit);
+${
+  articulated?.cabin
+    ? ` // A previously untouched vertex needs no gather until a first nonzero
+ // response or history. Always read contact impulses, even if still quiet.
+ if(audit.w==0. && (h!=0. || any(force!=vec3f(0)) || audit.x!=0.)){
+  atomicStore(&awake[a],1u);atomicStore(&awake[b],1u);audit.w=audit.y;
+ }
+`
+    : ""
+} response[key]=Response(vec4f(force,h),audit);
 }
 
 // Each lane owns exactly one cell. Opposite signed indices select the
@@ -226,14 +238,14 @@ ${articulated?.cabin ? " if((a==parentId||b==parentId)&&breaking()){h= -1.;}" : 
  let shift=u.speed*((pose[copy].z+count)*u.dt);
  var stats=state[id].stats;
  var force=vec3f(0);
- for(var j=0u;j<u32(cell.z);j++){
+${articulated?.cabin ? " if(u.full!=0u || atomicLoad(&awake[id])!=0u){" : ""} for(var j=0u;j<u32(cell.z);j++){
   let index=incident[i*18u+j];
   let r=response[copy*u.edges+u32(abs(index))-1u];
   force+=select(-r.forceHistory.xyz,r.forceHistory.xyz,index>0);
   state[id].history[j]=r.forceHistory.w;
   stats.z=max(stats.z,r.audit.x);
  }
-${articulated?.cabin ? " if(!live(i)){state[id].v.w=count;return;}" : ""} var vel=state[id].v.xyz+force*(u.dt/cell.y);
+${articulated?.cabin ? " } if(!live(i)){state[id].v.w=count;return;}" : ""} var vel=state[id].v.xyz+force*(u.dt/cell.y);
 ${rigid ? " vel-=kick[i].xyz/cell.y;" : ""}${articulated?.cabin ? " vel.y-=9.81*u.dt;" : ""} var offset=state[id].d.xyz+vel*u.dt;
 ${articulated?.cabin ? rollingShader(articulated.cabin) : rigid ? floorShader : ""} let overlap=cell.x+shift+offset.x-u.wall;
  if(copy<u.loaded&&overlap>0.0){
@@ -246,7 +258,7 @@ ${articulated?.cabin ? rollingShader(articulated.cabin) : rigid ? floorShader : 
  state[id].d=vec4f(offset,${articulated?.cabin ? "state[id].d.w" : "0"});
  state[id].v=vec4f(vel,count);
 }
-${rigid ? rigidShader(legacy, articulated) : ""}`;
+${rigid ? rigidShader(legacy, articulated) : ""}${articulated?.cabin ? flightShader(articulated.cabin) : ""}`;
 
 export function impactWords(mesh, copies) {
   return (
@@ -283,6 +295,7 @@ export function auditImpact(
     projections = 0;
   const responseBase = copies * cells.length * stride,
     poseBase = responseBase + copies * mesh.edges * 8;
+  const flying = Math.min(ticks / 2, mesh.flight ?? 0);
   let activeSteps = 0,
     witness = 0,
     fields = {};
@@ -309,14 +322,23 @@ export function auditImpact(
     }
     if (n !== expected || data[pose + 2] !== steps - n)
       throw Error("Invalid component wake count");
-    activeSteps += n;
-    solves += tiles.length * n;
-    projections += 2 * mesh.edges * n;
+    const refined = n - flying * 32;
+    activeSteps += refined;
+    solves += tiles.length * refined;
+    projections += 2 * mesh.edges * refined;
     for (let i = 0; i < cells.length; i++) {
       const a = base + i * stride,
         b = cells[i];
       if (data[a + 7] !== n) throw Error("Missing cell wake");
       const cabin = mesh.rig?.cabin;
+      if (cabin && !reference) {
+        let earliest = refined + 1;
+        for (const link of links[i]) {
+          const first = data[responseBase + link.edge * 8 + 7];
+          if (first) earliest = Math.min(first, earliest);
+        }
+        projections -= (earliest - 1) * links[i].length;
+      }
       const active =
         !cabin ||
         !(
@@ -371,7 +393,7 @@ export function auditImpact(
         const q = base + other * stride,
           h = data[a + 12 + j];
         const key = responseBase + (c * mesh.edges + edge.edge) * 8;
-        if (data[key + 5] !== n) throw Error("Missing bond evaluation");
+        if (data[key + 5] !== refined) throw Error("Missing bond evaluation");
         if (
           h !== data[key + 3] ||
           h !== data[q + 12 + links[other].findIndex((e) => e.other === i)]
@@ -415,7 +437,7 @@ export function auditImpact(
           exchanges += counters[j + 1];
         }
         if (
-          exchanges !== Math.min(n, 32) ||
+          exchanges !== Math.min(refined, 32) ||
           reductions > exchanges ||
           (reference && reductions !== exchanges)
         )
@@ -541,7 +563,8 @@ export function auditImpact(
     projections,
     bondEvaluations: activeSteps * mesh.edges,
     dispatches:
-      (ticks / 2) * (1 + (reference || loaded ? (mesh.balls ? 96 : 64) : 0)),
+      (ticks / 2) * (1 + (reference || loaded ? (mesh.balls ? 96 : 64) : 0)) -
+      96 * flying,
     workgroups:
       ticks / 2 +
       activeSteps *
@@ -624,16 +647,29 @@ function engine(device, pipe, mesh, copies, loaded, reference, work, trace) {
           STORAGE | COPY_SRC,
         );
         resources.push(journal);
+        if (mesh.rig?.cabin)
+          resources.push(buffer(mesh.cells.length * 4, STORAGE));
         read.push(journal);
       }
     }
     const groups = [
       [5, 6, 7, 8],
-      [0, 1, 3, 5, 7, ...(mesh.rig?.cabin ? [6] : [])],
-      [0, 1, 2, 4, 5, 6, 7, ...(mesh.balls ? [10] : [])],
+      [0, 1, 3, 5, 7, ...(mesh.rig?.cabin ? [6, 12] : [])],
+      [
+        0,
+        1,
+        2,
+        4,
+        5,
+        6,
+        7,
+        ...(mesh.balls ? [10] : []),
+        ...(mesh.rig?.cabin ? [12] : []),
+      ],
       ...(mesh.balls
         ? [[0, 2, 5, 6, 9, 10, ...(mesh.journal ? [11] : [])]]
         : []),
+      ...(mesh.rig?.cabin ? [[0, 2, 5, 6]] : []),
     ].map((slots, i) =>
       device.createBindGroup({
         layout: pipe[i].getBindGroupLayout(0),
@@ -659,36 +695,56 @@ function engine(device, pipe, mesh, copies, loaded, reference, work, trace) {
         if (count !== 1 || stride !== 2)
           throw Error("Expected a two-tick frame");
         const encoder = device.createCommandEncoder();
-        let pass = encoder.beginComputePass(probe.pass);
-        pass.setPipeline(pipe[0]);
-        pass.setBindGroup(0, groups[0]);
-        pass.dispatchWorkgroups(1);
-        // When the fixture has no platen at all only the carrier can
-        // advance. Otherwise GPU-written counts compact the active shells.
-        if (reference || loaded) {
-          for (let i = 0; i < stride * subdivisions; i++) {
-            pass.setPipeline(pipe[1]);
-            pass.setBindGroup(0, groups[1]);
-            pass.dispatchWorkgroupsIndirect(commands, 0);
-            if (mesh.balls) {
-              pass.setPipeline(pipe[3]);
-              pass.setBindGroup(0, groups[3]);
-              pass.dispatchWorkgroupsIndirect(commands, 24);
-            }
-            pass.setPipeline(pipe[2]);
-            pass.setBindGroup(0, groups[2]);
-            pass.dispatchWorkgroupsIndirect(commands, 12);
-            // Diagnostic only. Retain every N substep without changing its WGSL.
-            if (originalN) {
-              pass.end();
-              encoder.copyBufferToBuffer(
-                read[3],
-                0,
-                staging,
-                size + i * 256,
-                256,
-              );
-              pass = encoder.beginComputePass();
+        let pass = encoder.beginComputePass(
+          probe.stage?.(
+            ticks / 2 < (mesh.flight ?? 0) ? "flight" : "classify",
+            1,
+          ) ?? probe.pass,
+        );
+        function stage(name, count) {
+          if (probe.stage) {
+            pass.end();
+            pass = encoder.beginComputePass(probe.stage(name, count));
+          }
+        }
+        if (ticks / 2 < (mesh.flight ?? 0)) {
+          pass.setPipeline(pipe[4]);
+          pass.setBindGroup(0, groups[4]);
+          pass.dispatchWorkgroups(1);
+        } else {
+          pass.setPipeline(pipe[0]);
+          pass.setBindGroup(0, groups[0]);
+          pass.dispatchWorkgroups(1);
+          // When the fixture has no platen at all only the carrier can
+          // advance. Otherwise GPU-written counts compact the active shells.
+          if (reference || loaded) {
+            for (let i = 0; i < stride * subdivisions; i++) {
+              stage("evaluate", Math.ceil(mesh.edges / 64));
+              pass.setPipeline(pipe[1]);
+              pass.setBindGroup(0, groups[1]);
+              pass.dispatchWorkgroupsIndirect(commands, 0);
+              if (mesh.balls) {
+                stage("exchange", 1);
+                pass.setPipeline(pipe[3]);
+                pass.setBindGroup(0, groups[3]);
+                pass.dispatchWorkgroupsIndirect(commands, 24);
+              }
+              stage("advance", Math.ceil(mesh.cells.length / 64));
+              pass.setPipeline(pipe[2]);
+              pass.setBindGroup(0, groups[2]);
+              pass.dispatchWorkgroupsIndirect(commands, 12);
+              // Diagnostic only. Retain every N substep without changing its WGSL.
+              if (originalN) {
+                pass.end();
+                encoder.copyBufferToBuffer(
+                  read[3],
+                  0,
+                  staging,
+                  size + i * 256,
+                  256,
+                );
+                pass = encoder.beginComputePass();
+              }
             }
           }
         }
@@ -752,6 +808,7 @@ function engine(device, pipe, mesh, copies, loaded, reference, work, trace) {
           series.push(row);
           if (probe.final && ticks === 480) trace.push(...series);
         }
+        probe.record?.(new Float32Array(bytes.buffer), row);
         if (probe.final) Object.assign(work, row);
         return [row];
       },
@@ -794,6 +851,7 @@ async function runImpact(
   legacyDiagnostic = false,
   articulated = false,
   coupled,
+  recording,
 ) {
   if (
     !Number.isInteger(copies) ||
@@ -815,8 +873,10 @@ async function runImpact(
     rigidSetup(mesh, miss);
     mesh.journal = !legacyDiagnostic;
     if (coupled) {
+      mesh.rig.cabin.unconstrained = recording?.unconstrained ?? false;
       mesh.balls[32] = 0;
       mesh.balls[34] = 2.75;
+      mesh.flight = reference ? 0 : freeFrames(mesh);
     }
     if (legacyDiagnostic)
       mesh.lead = mesh.wall - (mesh.balls[0] - mesh.balls[3]);
@@ -837,6 +897,7 @@ async function runImpact(
         "evaluate",
         "advance",
         ...(mesh.balls ? ["exchange"] : []),
+        ...(coupled ? ["flight"] : []),
       ].map((entryPoint) =>
         device.createComputePipelineAsync({
           layout: "auto",
@@ -844,6 +905,21 @@ async function runImpact(
         }),
       ),
     );
+    if (recording) {
+      const run = engine(device, pipe, mesh, 1, 1, reference, work, trace);
+      try {
+        return await recordCabin(
+          conn,
+          mesh,
+          run,
+          reference,
+          recording.profile,
+          (b) => physicalHash(b, mesh, 1),
+        );
+      } finally {
+        run.destroy();
+      }
+    }
     if (legacyDiagnostic) {
       const diagnostic = engine(
         device,
@@ -896,24 +972,7 @@ async function runImpact(
       },
       onProgress,
     );
-    // The only differences allowed are work counters and the activation
-    // offset. Keep every canonical force, strain, history and both witnesses.
-    const values = new Float32Array(bytes.buffer);
-    const r = copies * mesh.cells.length * stride,
-      p = r + copies * mesh.edges * 8;
-    for (let i = 7; i < r; i += stride) values[i] = 0;
-    for (let i = r + 5; i < p; i += 8) values[i] = 0;
-    for (let i = p; i < p + 4 * copies; i += 4) {
-      values[i + 2] = 0;
-      values[i + 3] = 0;
-    }
-    if (mesh.journal)
-      values.fill(0, p + 4 * copies + 192, p + 4 * copies + 256);
-    if (coupled) values[values.length - 50] = 0;
-    const digest = await crypto.subtle.digest("SHA-256", bytes);
-    const stateSha256 = Array.from(new Uint8Array(digest), (b) =>
-      b.toString(16).padStart(2, "0"),
-    ).join("");
+    const stateSha256 = await physicalHash(bytes, mesh, copies);
     return {
       ...result,
       ...(mesh.balls ? { miss, articulated } : {}),
@@ -1000,4 +1059,47 @@ export async function verifyRollingFloor() {
     for (const b of buffers) b.destroy();
     device.destroy();
   }
+}
+
+async function physicalHash(bytes, mesh, copies) {
+  // The only differences allowed are work counters and the activation
+  // offset. Keep every canonical force, strain, history and both witnesses.
+  const values = new Float32Array(bytes.buffer);
+  const r = copies * mesh.cells.length * stride,
+    p = r + copies * mesh.edges * 8;
+  for (let i = 7; i < r; i += stride) values[i] = 0;
+  for (let i = r + 5; i < p; i += 8) values[i] = 0;
+  for (let i = p; i < p + 4 * copies; i += 4) {
+    values[i + 2] = 0;
+    values[i + 3] = 0;
+  }
+  if (mesh.journal) values.fill(0, p + 4 * copies + 192, p + 4 * copies + 256);
+  if (mesh.rig?.cabin) for (let i = r + 7; i < p; i += 8) values[i] = 0;
+  if (mesh.rig?.cabin) values[values.length - 50] = 0;
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  const stateSha256 = Array.from(new Uint8Array(digest), (b) =>
+    b.toString(16).padStart(2, "0"),
+  ).join("");
+  return stateSha256;
+}
+export function captureC5Cabin({
+  split = true,
+  reference = false,
+  profile = false,
+  unconstrained = false,
+} = {}) {
+  if (
+    typeof split !== "boolean" ||
+    typeof profile !== "boolean" ||
+    typeof unconstrained !== "boolean"
+  )
+    throw new RangeError("Invalid recording");
+  return runImpact(
+    { reference },
+    false,
+    false,
+    true,
+    { split },
+    { profile, unconstrained },
+  );
 }

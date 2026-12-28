@@ -1,9 +1,10 @@
 <!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>C5 · Coupled cabin</title>
 <style>body{max-width:68rem;margin:3rem auto;padding:0 1rem;background:#101f28;color:#eff6f1;font:16px/1.55 system-ui}small{color:#94e9d8}h1{line-height:1.15}p{max-width:48rem}button{background:#9fead3;color:#14232e;font:inherit;padding:.7rem;border:none;border-radius:.35rem;margin:.15rem}button:disabled{opacity:.5}table{border-collapse:collapse}td,th{padding:.6rem;border-bottom:1px solid #465b6a;text-align:right}section{overflow:auto}#status{color:#ffdc8e}</style>
-<small>PLASIUS · GPU PHYSICS / P</small><h1>Coupled cabin impact</h1>
+<small>PLASIUS · GPU PHYSICS / Q</small><h1>Coupled cabin impact</h1>
 <p>Four rolling wheel supports, a deformable shell, an articulated passenger and two loose bodies. Compare a brittle panel voxel against the same car with subdivision disabled. Each pair runs selective and exhaustive contact tests. Save the measured rows separately for each run. The numerical audit uses the package’s spherical cell proxies.</p>
 <button id="one">Brittle</button><button id="intact">No split</button><button id="controls">Both cases</button><button id="save" disabled>Save JSON</button>
+<button id="capture">Record</button><button id="profile">Record with stage timings</button><button id="prior">Prior child response</button>
 <p role="status" id="status">Keep this tab foregrounded while running.</p>
 <section><table><thead><tr><th>Fixture</th><th>Mode</th><th>Workgroups</th><th>Capsule hits</th><th>Children</th><th>Resident p95</th><th>GPU p95</th></tr></thead><tbody></tbody></table></section>
 <script src="api.js"></script>
@@ -34,7 +35,7 @@ window.runImpact=async function(suite="controls",onRow=()=>{}){
 };
 for(const mode of buttons)el(mode).onclick=async()=>{
  records=[];document.querySelector("tbody").replaceChildren();
- for(const id of buttons)el(id).disabled=true;
+ for(const id of [...buttons,"capture","profile","prior"])el(id).disabled=true;
  el("save").disabled=true;el("status").textContent="Running…";
  try{
   await window.runImpact(mode,r=>{
@@ -46,10 +47,22 @@ for(const mode of buttons)el(mode).onclick=async()=>{
   });
   el("status").textContent="All states and physical traces matched · "+records[0].adapter.vendor+" "+records[0].adapter.architecture;
  }catch(e){el("status").textContent=String(e);}
- finally{for(const id of buttons)el(id).disabled=false;}
+ finally{for(const id of [...buttons,"capture","profile","prior"])el(id).disabled=false;}
 };
 el("save").onclick=()=>{
  const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([JSON.stringify(records)],{type:"application/json"}));
  a.download="C5-cabin.json";a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000);
+};
+for(const mode of ["capture","profile","prior"])el(mode).onclick=async()=>{
+ const ids=[...buttons,"capture","profile","prior"];
+ for(const id of ids)el(id).disabled=true;
+ el("status").textContent="Recording an independent run…";
+ try{
+ const record=await window.api.captureC5Cabin({profile:mode==="profile",unconstrained:mode==="prior"});
+ const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([JSON.stringify(record)],{type:"application/json"}));
+ a.download="C5-"+mode+".json";a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000);
+ el("status").textContent="Captured "+record.frames.length+" frames · "+record.stateSha256;
+ }catch(e){el("status").textContent=String(e);}
+ finally{for(const id of ids)el(id).disabled=false;}
 };
 </script></html>

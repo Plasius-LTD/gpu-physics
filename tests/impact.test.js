@@ -267,3 +267,43 @@ test("cabin solver only uses the supported one-group layout", async () => {
     assert.ok(r <= Math.min(m.cells[a].r, m.cells[b].r));
   }
 });
+
+test("coupled flight never skips the first swept support or a new obstacle",async()=>{
+ const {freeFrames}=await import("../src/scenes/cabin.js");
+ const {rigidSetup}=await import("../src/scenes/rigid-impact.js");
+ const m=impactMesh(true,{split:true});
+ rigidSetup(m,false);
+ assert.equal(freeFrames(m),3);
+ m.balls[0]=-5;
+ assert.equal(freeFrames(m),0);
+ m.balls[0]=0;
+ m.cells[191].p[1]=m.cells[191].r;
+ assert.equal(freeFrames(m),0);
+});
+
+test("recorded world transforms preserve topology, clocks and independent stage counts",async()=>{
+ const {recordCabin}=await import("../src/scenes/cabin-replay.js");
+ const {rigidSetup}=await import("../src/scenes/rigid-impact.js");
+ const m=impactMesh(true,{split:true});
+ rigidSetup(m,false);
+ const {parent,first}=m.rig.cabin;
+ const data=new Float32Array(32*m.cells.length+8*m.edges+68);
+ const base=32*m.cells.length+8*m.edges;
+ data[base+1]=2;
+ data[base+4]=5;
+ data[0]=.5;
+ const run={capture:async(a,b,c,p)=>{
+   p.stage?.("exchange",1);p.stage?.("exchange",1);
+   p.record(data,{children:8,contacts:1,candidateVisits:1,projections:1,childHits:1,capsuleHits:1});
+ }};
+ const rec=await recordCabin({details:{isFallbackAdapter:true}},m,run,false,true,()=> "digest");
+ assert.equal(rec.frames.length,241);
+ assert.equal(rec.frames[0].xyz[first],null);
+ assert.deepEqual(rec.frames[0].xyz[parent],m.cells[parent].p);
+ assert.equal(rec.frames[1].xyz[parent],null);
+ assert.equal(rec.frames[1].xyz[first][0],m.cells[first].p[0]+2);
+ assert.equal(rec.frames[1].xyz[0][0],m.cells[0].p[0]+2.5);
+ assert.equal(rec.frames[1].xyz.at(-2)[0],5);
+ assert.equal(rec.stages.length,25);
+ assert.deepEqual(rec.stages[0].work.exchange,{dispatches:2,groups:2,gpuMs:null});
+});
