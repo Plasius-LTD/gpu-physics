@@ -8,6 +8,7 @@
 
 ## [Unreleased]
 
+- Give each C5 shell bond one GPU owner and dispatch only swept or previously activated shells in the selective structural benchmark (#48).
 - Restore the D crash reference. Add benchmarkC5Impact for spatial activation, crush, panel failure and balance diagnostics on the coupled C5 shell (#48).
 - Add independent GPU island and mixed-material lattice benchmarks for translation and opposing loads (#48).
 

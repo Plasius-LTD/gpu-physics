@@ -63,3 +63,12 @@ separate opt-in benchmark entry. Use disjoint spatial workgroups, shared
 previous-step geometry and reciprocal edge histories. Retain disturbances
 conservatively and measure both active work and submitted groups. The
 full solver remains responsible for multi-body and passenger compliance.
+
+## Canonical bond state and compact dispatch
+
+On physical Metal, reciprocal computations in L disagreed under load.
+Use one canonical history and force per link. Two signed endpoint reads
+must agree with the owner. Dispatch order separates force evaluation from
+integration. Compact whole shells conservatively against the known platen
+over a frame. The additional dependency between passes may cost more under
+full load. Measure that cost separately from idle work elimination.

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { impactMesh, auditImpact } from "../src/scenes/impact.js";
+import { impactMesh, auditImpact, impactWords } from "../src/scenes/impact.js";
 import { benchmarkC5Impact } from "../src/scenes.js";
 test("C5 shell keeps every structural bond and reciprocal wake route", () => {
   const { cells, tiles, links, edges } = impactMesh();
@@ -21,7 +21,7 @@ test("C5 shell keeps every structural bond and reciprocal wake route", () => {
 });
 test("impact rejects inactive or nonfinite GPU state and invalid options", async () => {
   const mesh = impactMesh();
-  const data = new Float32Array(32 * mesh.cells.length);
+  const data = new Float32Array(impactWords(mesh, 1));
   assert.throws(() => auditImpact(data, mesh, 2, 1, 1, false), /clock/);
   data[0] = NaN;
   assert.throws(() => auditImpact(data, mesh, 2, 1, 1, false), /Invalid/);
@@ -39,12 +39,12 @@ test("impact rejects inactive or nonfinite GPU state and invalid options", async
 
 test("an unloaded shell translates as one frame and rejects hidden forces", () => {
   const mesh = impactMesh();
-  const data = new Float32Array(32 * mesh.cells.length);
-  for (const t of mesh.tiles) data[t.ids[0] * 32 + 3] = 32;
+  const data = new Float32Array(impactWords(mesh, 1));
+  data.set([32, 1 / 6, 32, 0], data.length - 4);
   const check = () => auditImpact(data, mesh, 2, 1, 0, false);
   const r = check();
-  assert.ok(Math.abs(r.energyRatio-1)<1e-12);
-  assert.ok(r.momentumError<1e-12);
+  assert.ok(Math.abs(r.energyRatio - 1) < 1e-12);
+  assert.ok(r.momentumError < 1e-12);
   assert.equal(r.solves, 0);
   data[4] = 0.01;
   assert.throws(check, /Free-flight/);
@@ -52,6 +52,15 @@ test("an unloaded shell translates as one frame and rejects hidden forces", () =
   data[12] = -1;
   assert.throws(check, /Asymmetric/);
   data[12] = 0;
+  const key = mesh.cells.length * 32;
+  data[key + 3] = -1;
+  assert.throws(check, /Asymmetric/);
+  data[key + 3] = 0;
+  data[key + 5] = 1;
+  assert.throws(check, /Missing bond/);
+  data[key + 5] = 0;
+  assert.equal(r.workgroups, 1);
+  assert.equal(r.bondEvaluations, 0);
   data[8] = 1000;
   assert.throws(check, /balance/);
   data[8] = 0;
@@ -60,4 +69,19 @@ test("an unloaded shell translates as one frame and rejects hidden forces", () =
   data[9] = 0;
   data[7] = 3;
   assert.throws(check, /wake/);
+});
+
+test("each undirected edge owns a single slot read with opposite signs", () => {
+  const { links, edges, bonds, incidence } = impactMesh();
+  assert.equal(bonds.length, edges * 8);
+  const signs = Array.from({ length: edges }, () => []);
+  links.forEach((row, i) =>
+    row.forEach((link, j) => {
+      const id = incidence[i * 18 + j];
+      assert.equal(Math.abs(id), link.edge + 1);
+      assert.equal(bonds[8 * link.edge + (id > 0 ? 3 : 7)], i);
+      signs[link.edge].push(Math.sign(id));
+    }),
+  );
+  assert.ok(signs.every((s) => s.length === 2 && s[0] === -s[1]));
 });

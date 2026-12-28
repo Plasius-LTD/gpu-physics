@@ -339,11 +339,15 @@ export interface C5ImpactSample {
   momentumError: number;
   /** Largest per-shell kinetic plus elastic energy / incoming kinetic energy. */
   energyRatio: number;
-  /** Active tile substeps, including already activated neighbors. */
+  /** Active tile-equivalent substeps, independent of workgroup packing. */
   solves: number;
   /** Directed adjacency visits including broken links. */
   projections: number;
+  /** Undirected bond visits including broken links. */
+  bondEvaluations: number;
+  /** Encoded dispatches including zero-length indirect calls. */
   dispatches: number;
+  /** Classification and populated indirect groups, derived from audited counts. */
   workgroups: number;
 }
 export interface C5ImpactBenchmark extends Omit<SceneBenchmark,"id"|"submitted"> {

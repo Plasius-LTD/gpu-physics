@@ -34,38 +34,35 @@ export function impactMesh() {
   let edges = 0;
   for (const { a, b, k, kind, limit } of s.bonds) {
     if (!ids.has(a) || !ids.has(b)) continue;
-    edges++;
+    const edge = edges++;
     for (const [i, j] of [
       [ids.get(a), ids.get(b)],
       [ids.get(b), ids.get(a)],
     ]) {
-      links[i].push({ other: j, k, kind, limit });
+      links[i].push({
+        other: j,
+        k,
+        kind,
+        limit,
+        edge,
+        sign: i === ids.get(a) ? 1 : -1,
+      });
       const adjacent = tiles[cells[i].tile].neighbors;
       if (cells[i].tile !== cells[j].tile && !adjacent.includes(cells[j].tile))
         adjacent.push(cells[j].tile);
     }
   }
-  const grid = new Float32Array(tiles.length * 64);
-  tiles.forEach((t, i) => {
-    if (t.ids.length > 16 || t.neighbors.length > 44)
-      throw Error("Impact tile overflow");
-    grid.set(
-      [t.ids.length, t.neighbors.length, t.front, t.ids[0], ...t.ids],
-      i * 64,
-    );
-    grid.set(
-      t.neighbors.map((j) => tiles[j].ids[0]),
-      i * 64 + 20,
-    );
-  });
+  const incidence = new Int32Array(cells.length * 18);
   const nodes = new Float32Array(cells.length * 4),
-    bonds = new Float32Array(cells.length * 18 * 8);
+    bonds = new Float32Array(edges * 8);
   cells.forEach((b, i) => {
     if (links[i].length > 18) throw Error("Impact degree overflow");
     nodes.set([b.p[0] + b.r, b.m, links[i].length, b.group], i * 4);
-    links[i].forEach(({ other, k, kind, limit }, j) => {
+    links[i].forEach(({ other, k, kind, limit, edge, sign }, j) => {
+      incidence[i * 18 + j] = sign * (edge + 1);
+      if (sign < 0) return;
       const delta = b.p.map((x, y) => cells[other].p[y] - x);
-      bonds.set([...delta, other, kind, k, limit, 0], (i * 18 + j) * 8);
+      bonds.set([...delta, i, kind, k, limit, other], edge * 8);
     });
   });
   return {
@@ -73,7 +70,7 @@ export function impactMesh() {
     tiles,
     links,
     edges,
-    grid,
+    incidence,
     nodes,
     bonds,
     wall: BARRIER.lo[0],
@@ -83,94 +80,121 @@ export function impactMesh() {
 const shader = /* wgsl */ `
 struct State {
  d:vec4f, v:vec4f, stats:vec4f,
+ // Audit witnesses only. These are never used to calculate forces.
  history:array<f32,18>, padding:vec2f,
 }
 struct Link {axis:vec4f, data:vec4f}
-struct Params {cells:u32,tiles:u32,loaded:u32,full:u32,wall:f32,speed:f32,dt:f32,pad:f32}
-@group(0) @binding(0) var<storage,read> src:array<State>;
-@group(0) @binding(1) var<storage,read_write> dst:array<State>;
+struct Response {forceHistory:vec4f, audit:vec4f}
+struct Params {
+ cells:u32,edges:u32,loaded:u32,full:u32,
+ wall:f32,speed:f32,dt:f32,front:f32,
+ copies:u32,span:u32,pad:vec2u,
+}
+@group(0) @binding(0) var<storage,read_write> state:array<State>;
+@group(0) @binding(1) var<storage,read_write> response:array<Response>;
 @group(0) @binding(2) var<storage,read> nodes:array<vec4f>;
 @group(0) @binding(3) var<storage,read> bonds:array<Link>;
-@group(0) @binding(4) var<storage,read> grid:array<f32>;
+@group(0) @binding(4) var<storage,read> incident:array<i32>;
 @group(0) @binding(5) var<uniform> u:Params;
+@group(0) @binding(6) var<storage,read_write> pose:array<vec4f>;
+@group(0) @binding(7) var<storage,read_write> jobs:array<u32>;
+@group(0) @binding(8) var<storage,read_write> commands:array<u32>;
 
-// One independent group per tile. A neighbor's previous substep can
-// affect this one through one link. Never contract a disturbed component.
-@compute @workgroup_size(16) fn advance(@builtin(workgroup_id) g:vec3u,@builtin(local_invocation_index) lane:u32) {
- let copy=g.x/u.tiles;let base=copy*u.cells;let row=(g.x%u.tiles)*64u;
- if(lane>=u32(grid[row])){return;}
- let i=u32(grid[row+4u+lane]);let id=base+i;let leader=base+u32(grid[row+3u]);
- let step=src[leader].d.w+1.0;
- let shift=u.speed*(step*u.dt);
- let loaded=copy<u.loaded;
- var wake=u.full!=0u || src[leader].v.w>0.0 ||
-          (loaded && grid[row+2u]+shift>=u.wall-.00001);
- if(!wake){
-  for(var j=0u;j<u32(grid[row+1u]);j++){
-   let other=base+u32(grid[row+20u+j]);
-   if(src[other].v.w>0.0){wake=true;break;}
+var<workgroup> activeCount:atomic<u32>;
+// This fixture has independent shells and one static plane. Common
+// translation is exact until first contact. Sweep the entire next frame
+// and wake the whole connected shell before evaluating any of its bonds.
+@compute @workgroup_size(16) fn classify(@builtin(local_invocation_index) i:u32){
+ if(i<u.copies){
+  let prev=pose[i];let end=prev.x+f32(u.span);let shift=u.speed*(end*u.dt);
+  let wake=u.full!=0u || prev.w>0.0 || (i<u.loaded && u.front+shift>=u.wall-.00001);
+  let count=prev.w+select(0.0,f32(u.span),wake);
+  pose[i]=vec4f(end,shift,end-count,count);
+  if(wake){let slot=atomicAdd(&activeCount,1u);jobs[slot]=i;}
+ }
+ workgroupBarrier();
+ if(i==0u){
+  let n=atomicLoad(&activeCount);
+  commands[0]=(u.edges+63u)/64u;commands[1]=n;commands[2]=1u;
+  commands[3]=(u.cells+63u)/64u;commands[4]=n;commands[5]=1u;
+ }
+}
+
+// Only this kernel mutates bond history. One lane per canonical bond.
+// No endpoint can update until all forces in this dispatch are frozen.
+@compute @workgroup_size(64) fn evaluate(@builtin(global_invocation_id) gid:vec3u){
+ let j=gid.x;if(j>=u.edges){return;}
+ let copy=jobs[gid.y];let base=copy*u.cells;let key=copy*u.edges+j;
+ let link=bonds[j];let a=base+u32(link.axis.w);let b=base+u32(link.data.w);
+ var h=response[key].forceHistory.w;
+ var audit=response[key].audit;
+ audit.y+=1.0;
+ var force=vec3f(0);
+ if(h>=0.0){
+  let delta=state[b].d.xyz-state[a].d.xyz;
+  let dv=state[b].v.xyz-state[a].v.xyz;
+  if(h!=0.0 || any(delta!=vec3f(0)) || any(dv!=vec3f(0))){
+   let edge=link.axis.xyz+delta;
+   let len=length(edge);let axis=edge/max(len,.000001);
+   let rest=length(link.axis.xyz);let kind=u32(link.data.x);
+   var natural=select(rest,h,h>0.0&&kind==2u);
+   let rate=dot(dv,axis);let strain=(len-natural)/natural;
+   audit.x=max(audit.x,abs(strain));
+   if(kind==2u && strain < -link.data.z){
+    natural=max(.42*rest,mix(natural,len,.65));h=natural;
+   }
+   if(kind==1u||kind==3u){
+    let load=abs(strain)+.25*abs(rate)*u.dt/rest;
+    let ratio=load/max(.001,link.data.z);
+    h+=max(0.0,ratio-1.0)*.18/16.0;
+    if(ratio>=2.0||h>=1.0){h= -1.0;}
+   }
+   if(h>=0.0){
+    let stiffness=select(select(90000.0,45000.0,kind==2u),9000.0,kind==1u)*link.data.y;
+    force=axis*(stiffness*(len-natural)+45.0*rate);
+   }
   }
  }
- if(!wake){
-  // Both buffers start at rest. This branch is unreachable after activation.
-  if(lane==0u){dst[id].d.w=step;}
-  return;
- }
- let cell=nodes[i];let d=src[id].d.xyz;let v=src[id].v.xyz;
- var stats=src[id].stats;
+ response[key]=Response(vec4f(force,h),audit);
+}
+
+// Each lane owns exactly one cell. Opposite signed indices select the
+// same stored vector. Stable adjacency order avoids float atomics.
+@compute @workgroup_size(64) fn advance(@builtin(global_invocation_id) gid:vec3u){
+ let i=gid.x;if(i>=u.cells){return;}
+ let copy=jobs[gid.y];let id=copy*u.cells+i;let cell=nodes[i];
+ let count=state[id].v.w+1.0;
+ let shift=u.speed*((pose[copy].z+count)*u.dt);
+ var stats=state[id].stats;
  var force=vec3f(0);
  for(var j=0u;j<u32(cell.z);j++){
-  let link=bonds[i*18u+j];let other=base+u32(link.axis.w);
-  let kind=u32(link.data.x);
-  var history=src[id].history[j];
-  if(history<0.0){dst[id].history[j]=history;continue;}
-  // Reciprocal directed records see the same frozen geometry. Only the
-  // owning endpoint writes history, including on cross-tile links.
-  let edge=link.axis.xyz+(src[other].d.xyz-d);
-  let len=length(edge);let axis=edge/max(len,.000001);
-  let rest=length(link.axis.xyz);
-  var natural=select(rest,history,history>0.0&&kind==2u);
-  let rate=dot(src[other].v.xyz-v,axis);
-  let strain=(len-natural)/natural;
-  stats.z=max(stats.z,abs(strain));
-  if(kind==2u && strain < -link.data.z){
-   natural=max(.42*rest,mix(natural,len,.65));
-   history=natural;
-  }
-  if(kind==1u||kind==3u){
-   let load=abs(strain)+.25*abs(rate)*u.dt/rest;
-   let ratio=load/max(.001,link.data.z);
-   history+=max(0.0,ratio-1.0)*.18/16.0;
-   if(ratio>=2.0||history>=1.0){history= -1.0;}
-  }
-  dst[id].history[j]=history;
-  if(history>=0.0){
-   let stiffness=select(select(90000.0,45000.0,kind==2u),9000.0,kind==1u)*link.data.y;
-   force+=axis*(stiffness*(len-natural)+45.0*rate);
-  }
+  let index=incident[i*18u+j];
+  let r=response[copy*u.edges+u32(abs(index))-1u];
+  force+=select(-r.forceHistory.xyz,r.forceHistory.xyz,index>0);
+  state[id].history[j]=r.forceHistory.w;
+  stats.z=max(stats.z,r.audit.x);
  }
- var vel=v+force*(u.dt/cell.y);
- var offset=d+vel*u.dt;
- // Infinite frictionless frontal platen through C5's barrier face.
+ var vel=state[id].v.xyz+force*(u.dt/cell.y);
+ var offset=state[id].d.xyz+vel*u.dt;
  let overlap=cell.x+shift+offset.x-u.wall;
- if(loaded&&overlap>0.0){
+ if(copy<u.loaded&&overlap>0.0){
   stats.x+=cell.y*max(0.0,vel.x+u.speed);
   stats.y+=1.0;stats.w=max(stats.w,overlap);
   vel.x=min(vel.x,-u.speed);
   offset.x-=overlap;
  }
- dst[id].stats=stats;
- dst[id].d=vec4f(offset,select(0.0,step,lane==0u));
- dst[id].v=vec4f(vel,select(0.0,src[leader].v.w+1.0,lane==0u));
+ state[id].stats=stats;
+ state[id].d=vec4f(offset,0);
+ state[id].v=vec4f(vel,count);
 }
 `;
 
+export function impactWords(mesh, copies) {
+  return copies * (mesh.cells.length * stride + mesh.edges * 8 + 4);
+}
 export function auditImpact(data, mesh, ticks, copies, loaded, reference) {
   const { cells, tiles, links, wall } = mesh;
-  if (
-    data.length !== copies * cells.length * stride ||
-    !data.every(Number.isFinite)
-  )
+  if (data.length !== impactWords(mesh, copies) || !data.every(Number.isFinite))
     throw Error("Invalid impact state");
   const steps = ticks * subdivisions,
     translation = (speed * ticks) / 120;
@@ -186,6 +210,9 @@ export function auditImpact(data, mesh, ticks, copies, loaded, reference) {
     momentumError = 0,
     energyRatio = 0,
     projections = 0;
+  const responseBase = copies * cells.length * stride,
+    poseBase = responseBase + copies * mesh.edges * 8;
+  let activeSteps = 0;
   for (let c = 0; c < copies; c++) {
     const base = c * cells.length * stride;
     let mass = 0,
@@ -193,25 +220,27 @@ export function auditImpact(data, mesh, ticks, copies, loaded, reference) {
       wallImpulse = 0,
       hits = 0;
     const momentum = [0, 0, 0];
-    for (const tile of tiles) {
-      const start = base + stride * tile.ids[0];
-      if (data[start + 3] !== steps)
-        throw Error("Impact clock did not advance");
-      const n = data[start + 7];
-      if (
-        !Number.isInteger(n) ||
-        n < 0 ||
-        n > steps ||
-        (reference && n !== steps) ||
-        (!reference && c >= loaded && n)
-      )
-        throw Error("Invalid tile wake count");
-      solves += n;
-      for (const i of tile.ids) projections += links[i].length * n;
+    const pose = poseBase + c * 4;
+    const n = data[pose + 3];
+    if (data[pose] !== steps || Math.abs(data[pose + 1] - translation) > 1e-5)
+      throw Error("Impact clock did not advance");
+    const front = Math.max(...tiles.map((t) => t.front));
+    const span = subdivisions * 2;
+    let expected = 0;
+    if (reference) expected = steps;
+    else if (c < loaded) {
+      const first = Math.ceil(((wall - front - 0.00001) * 120) / (speed * 2));
+      expected = Math.max(0, steps - (first - 1) * span);
     }
+    if (n !== expected || data[pose + 2] !== steps - n)
+      throw Error("Invalid component wake count");
+    activeSteps += n;
+    solves += tiles.length * n;
+    projections += 2 * mesh.edges * n;
     for (let i = 0; i < cells.length; i++) {
       const a = base + i * stride,
         b = cells[i];
+      if (data[a + 7] !== n) throw Error("Missing cell wake");
       mass += b.m;
       wallImpulse += data[a + 8];
       hits += data[a + 9];
@@ -233,7 +262,12 @@ export function auditImpact(data, mesh, ticks, copies, loaded, reference) {
         if (i > other) continue;
         const q = base + other * stride,
           h = data[a + 12 + j];
-        if (h !== data[q + 12 + links[other].findIndex((e) => e.other === i)])
+        const key = responseBase + (c * mesh.edges + edge.edge) * 8;
+        if (data[key + 5] !== n) throw Error("Missing bond evaluation");
+        if (
+          h !== data[key + 3] ||
+          h !== data[q + 12 + links[other].findIndex((e) => e.other === i)]
+        )
           throw Error("Asymmetric bond history");
         if (h < 0) {
           if (edge.kind === 1) mountFailures++;
@@ -310,8 +344,11 @@ export function auditImpact(data, mesh, ticks, copies, loaded, reference) {
     energyRatio,
     solves,
     projections,
-    dispatches: steps,
-    workgroups: steps * copies * tiles.length,
+    bondEvaluations: activeSteps * mesh.edges,
+    dispatches: (ticks / 2) * (1 + (reference || loaded ? 64 : 0)),
+    workgroups:
+      ticks / 2 +
+      activeSteps * (Math.ceil(mesh.edges / 64) + Math.ceil(cells.length / 64)),
   };
 }
 
@@ -325,40 +362,70 @@ function engine(device, pipe, mesh, copies, loaded, reference, work, trace) {
   };
   const destroy = () => owned.forEach((b) => b.destroy());
   try {
-    const { STORAGE, COPY_SRC, COPY_DST, UNIFORM, MAP_READ } = GPUBufferUsage;
-    const size = copies * mesh.cells.length * stride * 4;
-    const state = [0, 1].map(() => buffer(size, STORAGE | COPY_SRC));
+    const { STORAGE, COPY_SRC, COPY_DST, UNIFORM, MAP_READ, INDIRECT } =
+      GPUBufferUsage;
+    const size = impactWords(mesh, copies) * 4;
+    const state = buffer(
+      copies * mesh.cells.length * stride * 4,
+      STORAGE | COPY_SRC,
+    );
+    const response = buffer(copies * mesh.edges * 32, STORAGE | COPY_SRC);
+    const pose = buffer(copies * 16, STORAGE | COPY_SRC);
+    const jobs = buffer(copies * 4, STORAGE);
+    const commands = buffer(24, STORAGE | INDIRECT);
     const staging = buffer(size, COPY_DST | MAP_READ);
     const params = new Uint32Array([
       mesh.cells.length,
-      mesh.tiles.length,
+      mesh.edges,
       loaded,
       +reference,
       0,
       0,
       0,
       0,
+      copies,
+      subdivisions * 2,
+      0,
+      0,
     ]);
     new Float32Array(params.buffer).set(
-      [mesh.wall, speed, 1 / (subdivisions * 120)],
+      [
+        mesh.wall,
+        speed,
+        1 / (subdivisions * 120),
+        Math.max(...mesh.tiles.map((t) => t.front)),
+      ],
       4,
     );
-    const shared = [mesh.nodes, mesh.bonds, mesh.grid, params].map((values) =>
-      buffer(
-        values.byteLength,
-        (values === params ? UNIFORM : STORAGE) | COPY_DST,
-        values,
-      ),
+    const shared = [mesh.nodes, mesh.bonds, mesh.incidence, params].map(
+      (values) =>
+        buffer(
+          values.byteLength,
+          (values === params ? UNIFORM : STORAGE) | COPY_DST,
+          values,
+        ),
     );
-    const groups = state.map((b, i) =>
+    const resources = [state, response, ...shared, pose, jobs, commands];
+    const groups = [
+      [5, 6, 7, 8],
+      [0, 1, 3, 5, 7],
+      [0, 1, 2, 4, 5, 6, 7],
+    ].map((slots, i) =>
       device.createBindGroup({
-        layout: pipe.getBindGroupLayout(0),
-        entries: [b, state[1 - i], ...shared].map((buffer, binding) => ({
+        layout: pipe[i].getBindGroupLayout(0),
+        entries: slots.map((binding) => ({
           binding,
-          resource: { buffer },
+          resource: { buffer: resources[binding] },
         })),
       }),
     );
+    function copy(enc) {
+      let offset = 0;
+      for (const b of [state, response, pose]) {
+        enc.copyBufferToBuffer(b, 0, staging, offset, b.size);
+        offset += b.size;
+      }
+    }
     let ticks = 0;
     const series = [];
     return {
@@ -368,21 +435,30 @@ function engine(device, pipe, mesh, copies, loaded, reference, work, trace) {
           throw Error("Expected a two-tick frame");
         const encoder = device.createCommandEncoder();
         const pass = encoder.beginComputePass(probe.pass);
-        pass.setPipeline(pipe);
-        for (let i = 0; i < stride * subdivisions; i++) {
-          pass.setBindGroup(0, groups[i % 2]);
-          pass.dispatchWorkgroups(mesh.tiles.length * copies);
+        pass.setPipeline(pipe[0]);
+        pass.setBindGroup(0, groups[0]);
+        pass.dispatchWorkgroups(1);
+        // When the fixture has no platen at all only the carrier can
+        // advance. Otherwise GPU-written counts compact the active shells.
+        if (reference || loaded) {
+          for (let i = 0; i < stride * subdivisions; i++) {
+            pass.setPipeline(pipe[1]);
+            pass.setBindGroup(0, groups[1]);
+            pass.dispatchWorkgroupsIndirect(commands, 0);
+            pass.setPipeline(pipe[2]);
+            pass.setBindGroup(0, groups[2]);
+            pass.dispatchWorkgroupsIndirect(commands, 12);
+          }
         }
         pass.end();
-        if (!probe.resident)
-          encoder.copyBufferToBuffer(state[0], 0, staging, 0, size);
+        if (!probe.resident) copy(encoder);
         device.queue.submit([encoder.finish()]);
         ticks += stride;
         await probe.submitted();
         if (probe.resident) {
           if (!probe.final) return [];
           const end = device.createCommandEncoder();
-          end.copyBufferToBuffer(state[0], 0, staging, 0, size);
+          copy(end);
           device.queue.submit([end.finish()]);
         }
         await staging.mapAsync(GPUMapMode.READ);
@@ -446,10 +522,14 @@ export async function benchmarkC5Impact({
       (m) => m.type === "error",
     );
     if (errors.length) throw Error(errors.map((e) => e.message).join(" | "));
-    const pipe = await device.createComputePipelineAsync({
-      layout: "auto",
-      compute: { module, entryPoint: "advance" },
-    });
+    const pipe = await Promise.all(
+      ["classify", "evaluate", "advance"].map((entryPoint) =>
+        device.createComputePipelineAsync({
+          layout: "auto",
+          compute: { module, entryPoint },
+        }),
+      ),
+    );
     let bytes;
     const result = await runBenchmark(
       "impact",
@@ -465,9 +545,17 @@ export async function benchmarkC5Impact({
       },
       onProgress,
     );
-    // Exclude only scheduling counters. Include every directed edge history.
+    // The only differences allowed are work counters and the activation
+    // offset. Keep every canonical force, strain, history and both witnesses.
     const values = new Float32Array(bytes.buffer);
-    for (let i = 7; i < values.length; i += stride) values[i] = 0;
+    const r = copies * mesh.cells.length * stride,
+      p = r + copies * mesh.edges * 8;
+    for (let i = 7; i < r; i += stride) values[i] = 0;
+    for (let i = r + 5; i < p; i += 8) values[i] = 0;
+    for (let i = p; i < values.length; i += 4) {
+      values[i + 2] = 0;
+      values[i + 3] = 0;
+    }
     const digest = await crypto.subtle.digest("SHA-256", bytes);
     const stateSha256 = Array.from(new Uint8Array(digest), (b) =>
       b.toString(16).padStart(2, "0"),

@@ -330,8 +330,10 @@ console.log(selective.work, selective.resident.summary.totalMs);
 
 Each copy models 215 C5 shell and panel cells, 981 bonds and an infinite
 frontal platen. One of these two shells hits the platen while the other
-translates freely. Each cell can move in three dimensions. The test checks
-reciprocal damage history, momentum balance, energy and free flight.
+translates freely. Each cell can move in three dimensions. The GPU sweeps each shell through the next frame and compacts loaded
+shells for indirect dispatch. One lane owns each bond's force and history.
+The test checks both endpoint witnesses against that history, momentum
+balance, energy and free flight.
 See [the design notes](docs/design/scenes.md) for the experimental force
 law, the active tiles and the omitted occupant and secondary contacts.
 

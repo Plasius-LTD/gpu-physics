@@ -355,24 +355,35 @@ Fewer workgroups alone proved an unreliable performance indicator.
 
 benchmarkC5Impact selects all 191 occupied chassis voxels and all 24
 panel cells from makeScene. It keeps 981 original bonds including
-cross-region attachments. There are 61 groups per shell, with one
-16-lane GPU workgroup per 0.8 m rest-space tile or three-cell panel.
-Each 120 Hz tick has 16 symplectic Euler substeps. Adjacent groups read
-the same previous buffer and write only their own cells. Each active
-bond is evaluated from both ends using equal and opposite directions.
-The two directed histories must match at every mapped frame.
+cross-region attachments. There are 61 spatial tiles per shell. In L, two independent directed
+history writes disagreed on Apple Metal. The loaded runs were invalid.
+M stores 981 canonical histories per shell with one GPU owner per link.
+The force kernel reads the same frozen positions and velocities for every
+bond. It updates its history once and stores an oriented vector. A separate
+dispatch gathers in stable adjacency order with opposite signs at the
+endpoints. Each cell copies a witness history to readback only. Both
+witnesses must exactly equal the owner, and each active edge and cell must
+have advanced the expected number of substeps. No witness drives physics.
 
-In the moving frame an undisturbed tile has exactly zero displacement
-and velocity. Its front bound sweeps towards a frictionless plane at
-the original C5 barrier's near X face. Crossing the plane or having an
-active linked neighbor activates the tile. The previous-buffer stencil
-can propagate changes by one bond per substep, including across tiles.
-Wake is permanent. No compression or force cancellation can put a
-disturbed tile to sleep. Broken edges stay in the wake graph for safety.
-All groups still dispatch. Count active tile solves separately from
-launched groups, and directed adjacency visits separately from contacts.
-Contact counts refer to cell/substep projections. The active set can
-expand to the whole shell after impact.
+The unloaded frame translates exactly. The only external load in this
+test is the fixed platen. No force can arise in a translated rest shell
+before contact. One 16-lane classifier group sweeps each shell's front
+through the next two ticks and builds a compact list plus two indirect
+dispatch commands. A potential contact activates the entire shell before
+the first substep of that frame. It remains active even after fracture.
+There is no sleeping neighbor across a loaded bond. Copies are independent.
+This rule is insufficient for additional external bodies or initial stress.
+
+Each 120 Hz tick has 16 symplectic Euler substeps. Each active copy uses
+16 groups of 64 bond lanes followed by four groups of 64 cell lanes per
+substep. A frame with no platen encodes only the classifier in selective
+mode. Otherwise it encodes 65 dispatches, including zero-count indirect
+calls on approach. Report populated workgroups separately from commands.
+Counts use the GPU activation clock checked against swept onset, per-edge
+evaluation counts and per-cell integration counts. The solves field keeps
+tile-equivalent substeps for compatibility. It is not a dispatch count.
+The digest omits activation offset and work counters only. It includes
+force, history, strain, carrier motion and both copied witnesses.
 
 Accelerations use an experimental axial spring and dashpot. Base
 stiffnesses for chassis, crush and clip bonds are 90000, 45000 and

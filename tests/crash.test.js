@@ -96,8 +96,12 @@ function noOpDevice(t, markers = false) {
       dispatches++;
     },
     dispatchWorkgroupsIndirect(args, offset) {
-      assert.equal(offset, 0);
-      assert.deepEqual([...args.initial], [0, 1, 1]);
+      if(args.size===24){
+        assert.equal(offset,this.entry.name==="evaluate"?0:12);
+      }else{
+        assert.equal(offset, 0);
+        assert.deepEqual([...args.initial], [0, 1, 1]);
+      }
       calls.groups.push([this.entry, args]);
       dispatches++;
     },
@@ -383,18 +387,26 @@ for (const [name, benchmark, reason] of [
   );
 }
 
-test("the C5 shell rejects an inactive GPU and frees ping-pong storage", async (t) => {
+for(const loadedFraction of [0,1]){
+ test("C5 rejects no-op dispatch and checks command counts for load "+loadedFraction, async (t) => {
   const { benchmarkC5Impact } = await import("../src/scenes.js");
   const { calls, device, buffers } = noOpDevice(t);
   device.queue.onSubmittedWorkDone = async () => {};
-  device.createComputePipelineAsync = async () => ({ getBindGroupLayout() {} });
-  await assert.rejects(benchmarkC5Impact(), /clock/);
-  assert.equal(calls.groups.length,320);
-  assert.ok(calls.groups.every(([, n]) => n === 61));
+  device.createComputePipelineAsync = async ({compute}) => ({name:compute.entryPoint,getBindGroupLayout() {}});
+  await assert.rejects(benchmarkC5Impact({copies:16,loadedFraction}), /clock/);
+  const perFrame=loadedFraction?65:1;
+  assert.equal(calls.groups.length,10*perFrame);
+  for(let i=0;i<calls.groups.length;i++){
+    const [pipeline,groups]=calls.groups[i];
+    const slot=i%perFrame;
+    assert.equal(pipeline.name,slot===0?"classify":slot%2?"evaluate":"advance");
+    if(!slot)assert.equal(groups,1);
+  }
   assert.equal(calls.maps,1);
   assert.ok(buffers.length && buffers.every((b) => b.destroyed));
   assert.equal(device.destructions,1);
-});
+ });
+}
 
 test("full crash entry keeps D's physically qualified WGSL separate from the structural benchmark", async (t) => {
   const { createHash } = await import("node:crypto");
