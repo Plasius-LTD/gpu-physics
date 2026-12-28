@@ -144,7 +144,9 @@ var<workgroup> coreRest:array<vec4f,512>;
   coreRest[i]=restPose[j];
  }
  workgroupBarrier();
- if(lane!=0u){return;}
+ if(lane==0u){reduceCore(count);}
+}
+fn reduceCore(count:u32){
  var com=vec3f(0);var mass=0.0;
  for(var i=0u;i<count;i++){
   let r=coreRest[i];if(r.w<=0.0){continue;}
@@ -171,13 +173,19 @@ var<workgroup> coreRest:array<vec4f,512>;
 }
 
 @compute @workgroup_size(64) fn projectCore(@builtin(global_invocation_id) gid:vec3u){
- let i=gid.x;if(i>=u.n){return;}var b=src[i];let r=restPose[i];
+ let i=gid.x;if(i>=u.n){return;}dst[i]=applyCore(src[i],restPose[i]);
+}
+fn applyCore(body:Body,r:vec4f)->Body{
+ var b=body;
  if(r.w>0.0){let R=mat3x3f(fitData[1].xyz,fitData[2].xyz,fitData[3].xyz);let goal=fitData[0].xyz+R*r.xyz;
   b.p=vec4f(mix(b.p.xyz,goal,.96),b.p.w);bounds(&b);}
- dst[i]=b;
+ return b;
 }
 @compute @workgroup_size(64) fn project(@builtin(global_invocation_id) gid:vec3u){
- let i=gid.x;if(i>=u.n){return;}var b=src[i];if(b.tags.x==0u){dst[i]=b;return;}var correction=vec3f(0);var count=0.0;
+ let i=gid.x;if(i<u.n){dst[i]=projectBody(i);}
+}
+fn projectBody(i:u32)->Body{
+ var b=src[i];if(b.tags.x==0u){return b;}var correction=vec3f(0);var count=0.0;
  for(var k=1u;k<=adjacent[i*u.stride];k++){
   let j=adjacent[i*u.stride+k];let e=edges[j];let s=edgeState[j];if(s.y<=0.0){continue;}
   let other=src[select(e.ids.x,e.ids.y,e.ids.x==i)];if(other.tags.x==0u){continue;}let diff=b.p.xyz-other.p.xyz;let len=length(diff);
@@ -186,7 +194,7 @@ var<workgroup> coreRest:array<vec4f,512>;
   let stiffness=select(e.data.y,.58,e.ids.z==2u&&s.w>0.0);
   correction-=diff/len*(len-s.x)*stiffness*ratio;count+=1.0;
  }
- b.p=vec4f(b.p.xyz+correction/max(1.0,count*.46),b.p.w);bounds(&b);dst[i]=b;
+ b.p=vec4f(b.p.xyz+correction/max(1.0,count*.46),b.p.w);bounds(&b);return b;
 }
 // Ordered layers solve the small articulated island,
 // avoiding Jacobi averaging of heavily connected torso constraints.
@@ -246,16 +254,63 @@ fn solveRig(op:u32,base:u32,nd:u32,na:u32){
    move4(ids,-gx,gx,-gy,gy,cosine-clamped,1.0);
 }
 @compute @workgroup_size(8) fn projectDummy(@builtin(local_invocation_index) lane:u32){
+ solveLayers(lane);
+}
+fn solveLayers(lane:u32){
  let sizes=vec4u(fitData[7]);
  let base=8u+sizes.x;
  let schedule=base+sizes.y+2u*(sizes.z+sizes.w);
  for(var sweep=0u;sweep<2u;sweep++){
   for(var layer=0u;layer<u.layers;layer++){
-   let task=fitData[schedule+2u*layer+lane/4u][lane%4u];
-   if(task>=0.0){solveRig(u32(task),base,sizes.y,sizes.z);}
+   if(lane<8u){
+    let task=fitData[schedule+2u*layer+lane/4u][lane%4u];
+    if(task>=0.0){solveRig(u32(task),base,sizes.y,sizes.z);}
+   }
    storageBarrier();
   }
  }
+}
+// Each group reads the same immutable Jacobi input. Only the rig group
+// reads back articulated outputs and only the core group uses the fit.
+// Contact remains a separate dispatch, after all writes are visible.
+fn projectIslands(group:u32,lane:u32,fit:bool){
+ if(group==0u){
+  if(lane<adjacent[u.endpointBase-1u]){
+   let i=adjacent[u.endpointBase+lane*u.endpointStride];
+   dst[i]=projectBody(i);
+  }
+  storageBarrier();
+  solveLayers(lane);
+  return;
+ }
+ if(fit && group==1u){
+  let base=u.n*u.stride+1u;
+  let count=adjacent[base];
+  for(var slot=lane;slot<count;slot+=64u){
+   let i=adjacent[base+1u+slot];
+   let b=projectBody(i);
+   dst[i]=b;
+   corePositions[slot]=b.p;
+   coreRest[slot]=restPose[i];
+  }
+  workgroupBarrier();
+  if(lane==0u){reduceCore(count);}
+  storageBarrier();
+  for(var slot=lane;slot<count;slot+=64u){
+   let i=adjacent[base+1u+slot];
+   dst[i]=applyCore(dst[i],coreRest[slot]);
+  }
+  return;
+ }
+ let i=(group-select(1u,2u,fit))*64u+lane;
+ if(i>=u.n || src[i].tags.x==2u || (fit && restPose[i].w>0.0)){return;}
+ dst[i]=projectBody(i);
+}
+@compute @workgroup_size(64) fn projectRigCore(@builtin(workgroup_id) group:vec3u,@builtin(local_invocation_index) lane:u32){
+ projectIslands(group.x,lane,true);
+}
+@compute @workgroup_size(64) fn projectRig(@builtin(workgroup_id) group:vec3u,@builtin(local_invocation_index) lane:u32){
+ projectIslands(group.x,lane,false);
 }
 // Each manufactured panel consists of three voxels. An intact internal
 // link is NOT a mount. Follow the active links up to two hops to determine
@@ -528,6 +583,8 @@ export async function connect(timestamps = false) {
       "fitCore",
       "projectCore",
       "projectDummy",
+      "projectRig",
+      "projectRigCore",
       "contact",
       "limbContact",
       "finish",
@@ -603,11 +660,11 @@ export class GPUCrash {
       const incident = lists[id].filter((j) => scene.bonds[j].capsuleRadius > 0);
       receivers.push([id, incident.length, ...incident]);
     });
-    this.endpointBase = this.n * this.stride + 2 + coreSlots.length;
+    this.endpointBase = this.n * this.stride + 3 + coreSlots.length;
     this.endpointStride = Math.max(2, ...receivers.map((row) => row.length));
     this.limbGroups = Math.ceil(this.n / 4) + receivers.length;
     const adjacent = new Uint32Array(this.endpointBase + this.endpointStride * receivers.length);
-    adjacent.set([coreSlots.length, ...coreSlots], this.n * this.stride + 1);
+    adjacent.set([coreSlots.length, ...coreSlots, receivers.length], this.n * this.stride + 1);
     receivers.forEach((row, i) => adjacent.set(row, this.endpointBase + i * this.endpointStride));
     // Store the immutable car prefix after the adjacency table. A splitting
     // parent can deactivate, but no car slot is recycled as debris.
@@ -623,6 +680,15 @@ export class GPUCrash {
     const angles = scene.angles ?? [],
       hinges = scene.hinges ?? [];
     this.dummyRig = angles.length + hinges.length > 0;
+    // Rig and rigid-fit writes must be disjoint, including children that
+    // can wake during a later subdivision. Otherwise keep the split passes.
+    const rigIds = new Set(receivers.map(([id]) => id));
+    const coreIds = new Set(coreSlots);
+    this.fused = this.dummyRig && this.coreCount > 0 && rigIds.size <= 64 &&
+      coreSlots.every((id) => !rigIds.has(id) && scene.particles[id].m > 0) &&
+      [...angles, ...hinges].every((joint) => joint.ids.every((id) => rigIds.has(id))) &&
+      (scene.subdivision ?? []).every(({ parent, children }) =>
+        [parent, ...children].every((id) => !rigIds.has(id) && !coreIds.has(id)));
     const dummyEdges = this.dummyRig
       ? scene.bonds
           .map((e, i) => ({ e, i }))
@@ -813,12 +879,17 @@ export class GPUCrash {
           if (this.splitCount) dispatch("subdivide");
           for (let k = 0; k < (this.capsuleCount ? 16 : 8); k++) {
             if (!skipConstraints) {
-              dispatch("project");
-              if (this.dummyRig && !skipRig) dispatch("projectDummy", false, 1);
-            }
-            if (!skipCore && !skipConstraints && this.coreCount && k % 2 === 0) {
-              dispatch("fitCore", false, 1);
-              dispatch("projectCore");
+              const fit = !skipCore && this.coreCount && k % 2 === 0;
+              if (this.fused && !skipRig) {
+                dispatch(fit ? "projectRigCore" : "projectRig", true, this.n + (fit ? 128 : 64));
+              } else {
+                dispatch("project");
+                if (this.dummyRig && !skipRig) dispatch("projectDummy", false, 1);
+                if (fit) {
+                  dispatch("fitCore", false, 1);
+                  dispatch("projectCore");
+                }
+              }
             }
             if (!skipContacts) {
               dispatch("contact");

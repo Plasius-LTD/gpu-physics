@@ -53,7 +53,7 @@ Each sweep schedules distance, angle and hinge operations in dependency
 layers. Each endpoint's next operation must follow its preceding operation.
 At most eight independent operations share a layer, with a storage barrier
 between layers. Repeated endpoints in a hinge still combine their gradients.
-Two sweeps, sixteen contact iterations and all 84 dispatches per C5 tick remain.
+The split path runs two sweeps, sixteen contact iterations and 84 dispatches per C5 tick.
 
 The workgroup builds per-axis occupancy masks over the current positions.
 Each word covers 32 consecutive body IDs. Mark every cell touched by each
@@ -145,3 +145,41 @@ qualification. If contact still dominates, next test evaluating each
 capsule/voxel pair once into a bounded GPU buffer, then gathering the
 three signed contributions in original order. Measure the extra dispatch
 and memory traffic against the current approach before adopting it.
+
+### Combined constraint projection
+
+The default crash has 151 rigid-fit members and 15 articulated members
+among 338 slots. The fused path reads the previous iteration's immutable
+state for every distance projection. One workgroup owns all articulated
+outputs, waits for their projections, then solves two ordered rig sweeps.
+On alternating iterations another group gathers the projected core,
+fits the transform in the original slot order and applies it locally.
+Other lanes update only slots outside these groups. A foreign joint
+endpoint, overlapping membership, subdivision involving either group
+or a rig exceeding 64 slots keeps the original split path.
+
+Body contact reads the complete projected output in the next dispatch.
+Limb contact follows in its own dispatch. Integration, damage, subdivision,
+sixteen three-dispatch iterations and finalization total 52 dispatches
+per default tick, or 104 per two-tick frame. Checks compare the dispatch
+counter separately because it is instrumentation.
+
+This reduces scheduling work. It leaves per-slot integration, projection
+and boundary checks in place. The 96 initially dormant children return
+early except when evaluating activation. Damage visits 1,021 links once
+per tick, rejecting broken links. Projection revisits live adjacency.
+The contact grid prunes body pairs and excludes car self-contact. Limb
+contact still checks potential voxel receivers and endpoint neighbourhoods.
+A loose body remains dynamic. An apparently intact chassis may be carrying
+strain from a distant contact, so absence of a local hit cannot justify
+skipping the internal constraints or freezing the panel.
+
+### Physical qualification before fusion
+
+On the Apple M2 Max, 37985dd passed 29 checks and six rejection controls.
+A loaded B-C-B comparison recorded resident two-tick wall medians of
+57.35, 33.1 and 56.8 ms, with p95 of 127.8, 95.4 and 120.6 ms. The
+middle GPU median / p95 were 32.375 / 94.831 ms. This bracket and the
+earlier lower-load 4196d7c run have very different operating conditions.
+Neither establishes the 5 ms goal. Repeat the hardware checks on each
+new build.

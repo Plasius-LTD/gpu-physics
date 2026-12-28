@@ -190,7 +190,7 @@ test("C5 bounds requests and releases buffers even when setup or readback fails"
     const pending = solver.run(5);
     await assert.rejects(solver.run(1), /concurrent/);
     await assert.rejects(pending, /invalid frame/);
-    assert.equal(conn.dispatchCount(), 420);
+    assert.equal(conn.dispatchCount(), 260);
   } finally {
     solver.destroy();
   }
@@ -219,7 +219,7 @@ for (const id of ["closed", "crash"]) {
     const pending = session.step();
     await assert.rejects(session.step(), /busy/);
     await assert.rejects(pending, /readback did not advance/);
-    assert.equal(conn.dispatchCount(), id === "crash" ? 84 : 6);
+    assert.equal(conn.dispatchCount(), id === "crash" ? 52 : 6);
     assert.ok(conn.buffers.length > 0 && conn.buffers.every((b) => b.destroyed));
     assert.equal(conn.device.destructions, 1);
     await assert.rejects(session.step(), /disposed/);
@@ -261,7 +261,7 @@ for (const id of ["closed", "crash"]) {
         const batch = session.capture(3, 2);
         await assert.rejects(session.step(), /busy/);
         const frames = await batch;
-        const perTick = id === "closed" ? 6 : 84;
+        const perTick = id === "closed" ? 6 : 52;
         assert.deepEqual(
           frames.map((f) => f.ticks),
           [2, 4, 6],
@@ -279,16 +279,16 @@ for (const id of ["closed", "crash"]) {
         assert.equal(calls.copies.length, id === "closed" ? 3 : 6);
         if (id === "crash") {
           const { bindings } = calls;
-          const projections = bindings.flatMap(([name], i) => (name === "projectDummy" ? [i] : []));
-          assert.equal(projections.length, 16 * 6);
-          for (const i of projections) {
-            const previous = bindings[i - 1],
-              current = bindings[i],
-              next = bindings[i + 1];
-            assert.equal(previous[0], "project");
-            // The serial solve modifies the previous output directly.
-            assert.equal(current[1][1].resource.buffer, previous[1][1].resource.buffer);
-            assert.equal(current[1][1].resource.buffer, next[1][0].resource.buffer);
+          for (let tick = 0; tick < 6; tick++) {
+            for (let k = 0; k < 16; k++) {
+              const i = tick * perTick + 3 + k * 3;
+              const [projection, body, limb] = bindings.slice(i, i + 3);
+              assert.equal(projection[0], k % 2 ? "projectRig" : "projectRigCore");
+              assert.equal(body[0], "contact");
+              assert.equal(limb[0], "limbContact");
+              assert.equal(projection[1][1].resource.buffer, body[1][0].resource.buffer);
+              assert.equal(body[1][1].resource.buffer, limb[1][0].resource.buffer);
+            }
           }
         }
         const allocated = buffers.length;
@@ -325,5 +325,19 @@ test("C5 dispatches disjoint voxel and articulated endpoint jobs", async (t) => 
     assert.ok(limbs.every(([, n]) => n === Math.ceil(338 / 4) + 15));
   } finally {
     session.dispose();
+  }
+});
+
+test("A joint referencing a chassis body keeps the separate projection passes", async (t) => {
+  const conn = noOpDevice(t, true);
+  const scene = makeScene();
+  scene.angles[0].ids[0] = scene.coreIds[0];
+  const solver = new GPUCrash(await connect(), scene);
+  try {
+    await solver.run(1);
+    assert.equal(conn.dispatchCount(), 84);
+    assert.equal(conn.calls.groups.filter(([name]) => name === "projectDummy").length, 16);
+  } finally {
+    solver.destroy();
   }
 });
