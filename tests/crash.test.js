@@ -79,7 +79,7 @@ function setGlobal(t, key, value) {
 // A no-op command recorder exercises resource cleanup and must never
 // qualify as a successful GPU proof. No integration occurs in this test.
 function noOpDevice(t, markers = false) {
-  const calls = { bindings: [], encoders: 0, submissions: 0, maps: 0, copies: [] };
+  const calls = { groups: [], bindings: [], encoders: 0, submissions: 0, maps: 0, copies: [] };
   setGlobal(t, "GPUBufferUsage", { STORAGE: 1, COPY_DST: 2, COPY_SRC: 4, UNIFORM: 8, MAP_READ: 16 });
   setGlobal(t, "GPUMapMode", { READ: 1 });
   const buffers = [];
@@ -91,7 +91,8 @@ function noOpDevice(t, markers = false) {
     setBindGroup(_, group) {
       calls.bindings.push([this.entry, group]);
     },
-    dispatchWorkgroups() {
+    dispatchWorkgroups(n) {
+      calls.groups.push([this.entry, n]);
       dispatches++;
     },
     end() {},
@@ -310,4 +311,19 @@ test("Oversized crash fixtures cannot silently exceed the GPU bounds table", (t)
   const conn = noOpDevice(t);
   assert.throws(() => new GPUCrash(conn, {particles: Array(513), bonds: []}), /tile capacity/);
   assert.equal(conn.buffers.length, 0);
+});
+
+
+test("C5 dispatches disjoint voxel and articulated endpoint jobs", async (t) => {
+  const { calls } = noOpDevice(t, true);
+  const session = await openPhysicsScene("crash");
+  try {
+    await session.step();
+    const limbs = calls.groups.filter(([entry]) => entry === "limbContact");
+    assert.equal(limbs.length, 16);
+    // Four voxel receivers per group plus one cooperative group per endpoint.
+    assert.ok(limbs.every(([, n]) => n === Math.ceil(338 / 4) + 15));
+  } finally {
+    session.dispose();
+  }
 });

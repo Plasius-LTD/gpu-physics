@@ -60,9 +60,23 @@ Each word covers 32 consecutive body IDs. Mark every cell touched by each
 active body's bounds. The cell mapping is monotonic and clamps overflow to
 its end cells. Intersect the three axis masks and visit set bits in ascending
 order, then use the original narrow phase. Clamping can admit extra pairs
-but cannot exclude an intersecting interval. Rebuild before limb evaluation
-because the preceding projection can move either endpoint. Dormant children
+but cannot exclude an intersecting interval. An expanded box check filters
+coarse-cell candidates before the connectivity lookup. Dormant children
 enter the masks immediately upon activation. Capacity remains 512 slots.
+
+Limb evaluation reads the newly projected bodies directly. A workgroup
+evaluates four voxel receivers, each against 16 capsule edges at a time.
+One workgroup per articulated endpoint tests all active voxels against
+its incident capsules. Each lane writes its own result and marks a bit
+for positive contacts. One lane gathers set bits in ascending voxel
+order for each successive edge. This preserves the original floating
+point sum even when several voxels touch a joint. No host-side collision
+filter or stale mask participates. The segment search retains all twelve
+refinements and reuses the resulting sphere contact for depth and normal.
+
+For each core fit, 64 lanes gather positions and rest data into at most
+16 KiB of workgroup memory. Mass and covariance sums retain ascending
+slot order and the same polar iterations.
 Controls include a dense overlapping cluster beyond the grid boundary,
 a pair spanning bit 31 and the next word, and 48 m/s impact, near miss
 and disabled-contact cases. These are discrete tests, not continuous detection.
@@ -105,3 +119,29 @@ queue completion. The paired mode also maps and audits every frame.
 Final state bytes must match. Contact counters come from the readback run.
 Timing and physics qualification are separate. Run verifyPhysicsScenes as
 well and retain the adapter identity with both reports.
+
+### M2 Max qualification of 4196d7c
+
+The installed package passed 29 checks and six rejection controls on the
+Apple M2 Max with 97 sampled C5 states. At peak there were three intact
+detached panels and 24 microfragments, with no sampled cabin escape.
+Both scene pairs matched final state bytes. The paired benchmark measured
+these costs in milliseconds for two ticks, ordered median / p95 / p99 / max.
+
+| Mode | GPU timestamps | Wall |
+|---|---|---|
+| C5 resident | 11.076 / 11.796 / 11.993 / 12.059 | 11.6 / 12.3 / 12.5 / 12.6 |
+| C5 mapped | 14.057 / 16.450 / 17.564 / 17.891 | 17.0 / 19.5 / 20.4 / 20.5 |
+
+The chamber measured 1.4 / 1.5 ms resident and 1.7 / 1.8 ms mapped wall
+median / p95. C5 missed the target even without mapping. The separate
+drawing harness measured 14.4 / 25.2 / 29.8 / 36.2 ms C5 wall. Split-pass
+diagnostics at offsets 120, 256 and 336 ranked limb contact first and
+body contact second. Splitting changes scheduling, so these individual
+costs cannot be added to estimate the resident frame.
+
+The parallel limb and core changes above require fresh hardware
+qualification. If contact still dominates, next test evaluating each
+capsule/voxel pair once into a bounded GPU buffer, then gathering the
+three signed contributions in original order. Measure the extra dispatch
+and memory traffic against the current approach before adopting it.

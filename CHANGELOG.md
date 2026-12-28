@@ -8,6 +8,8 @@
 
 ## [Unreleased]
 
+- Partition capsule contacts across lanes and gather core positions in parallel while preserving ordered corrections (#48).
+
 - Index contact candidates by axis, schedule independent rig constraints, add a paired GPU frame benchmark and distinguish reinforced cover clips from brittle panels (#48).
 
 - Batch scene capture and prune disjoint contact groups without changing solver iterations (#48).

@@ -2,7 +2,7 @@ import { DT } from "./crash.js";
 const WGSL = /* wgsl */ `
 struct Body { p:vec4f, v:vec4f, old:vec4f, tags:vec4u, hits:vec4u, measure:vec4f }
 struct Edge { ids:vec4u, data:vec4f }
-struct Params { n:u32, edges:u32, barrier:u32, stride:u32,dt:f32,gravity:f32,friction:f32,pad2:f32,layers:u32 }
+struct Params { n:u32, edges:u32, barrier:u32, stride:u32,dt:f32,gravity:f32,friction:f32,pad2:f32,layers:u32,capsules:u32,endpointBase:u32,endpointStride:u32 }
 @group(0) @binding(0) var<storage,read> src:array<Body>;
 @group(0) @binding(1) var<storage,read_write> dst:array<Body>;
 @group(0) @binding(2) var<storage,read> edges:array<Edge>;
@@ -130,13 +130,33 @@ fn splitTrigger(i:u32)->bool{
   }
  }dst[i]=b;
 }
-@compute @workgroup_size(1) fn fitCore(@builtin(global_invocation_id) gid:vec3u){
- if(gid.x!=0u){return;}
+// One workgroup per fit. Only the reads are parallel: both f32 sums
+// traverse the same ascending body slots as the original full scan.
+// Two 512-entry tables use the baseline WebGPU limit of 16 KiB.
+var<workgroup> corePositions:array<vec4f,512>;
+var<workgroup> coreRest:array<vec4f,512>;
+@compute @workgroup_size(64) fn fitCore(@builtin(local_invocation_index) lane:u32){
+ let base=u.n*u.stride+1u;
+ let count=adjacent[base];
+ for(var i=lane;i<count;i+=64u){
+  let j=adjacent[base+1u+i];
+  corePositions[i]=src[j].p;
+  coreRest[i]=restPose[j];
+ }
+ workgroupBarrier();
+ if(lane!=0u){return;}
  var com=vec3f(0);var mass=0.0;
- for(var j=0u;j<u.n;j++){let r=restPose[j];if(r.w<=0.0){continue;}com+=src[j].p.xyz*r.w;mass+=r.w;}
+ for(var i=0u;i<count;i++){
+  let r=coreRest[i];if(r.w<=0.0){continue;}
+  com+=corePositions[i].xyz*r.w;mass+=r.w;
+ }
  if(mass<=0.0){return;}com/=mass;
  var c0=vec3f(0);var c1=vec3f(0);var c2=vec3f(0);
- for(var j=0u;j<u.n;j++){let r=restPose[j];if(r.w<=0.0){continue;}let p=(src[j].p.xyz-com)*r.w;c0+=p*r.x;c1+=p*r.y;c2+=p*r.z;}
+ for(var i=0u;i<count;i++){
+  let r=coreRest[i];if(r.w<=0.0){continue;}
+  let p=(corePositions[i].xyz-com)*r.w;
+  c0+=p*r.x;c1+=p*r.y;c2+=p*r.z;
+ }
  var R=mat3x3f(c0,c1,c2)*mat3x3f(fitData[4].xyz,fitData[5].xyz,fitData[6].xyz);
  // Polar iteration for a proper best-fit rigid rotation, then orthonormalize.
  for(var k=0u;k<4u;k++){
@@ -149,6 +169,7 @@ fn splitTrigger(i:u32)->bool{
  let X=normalize(R[0]);let Z=normalize(cross(X,R[1]));let Y=cross(Z,X);
  fitData[0]=vec4f(com,1);fitData[1]=vec4f(X,0);fitData[2]=vec4f(Y,0);fitData[3]=vec4f(Z,0);
 }
+
 @compute @workgroup_size(64) fn projectCore(@builtin(global_invocation_id) gid:vec3u){
  let i=gid.x;if(i>=u.n){return;}var b=src[i];let r=restPose[i];
  if(r.w>0.0){let R=mat3x3f(fitData[1].xyz,fitData[2].xyz,fitData[3].xyz);let goal=fitData[0].xyz+R*r.xyz;
@@ -284,19 +305,24 @@ fn candidates(k:u32,lo:vec3u,hi:vec3u)->u32{
 @compute @workgroup_size(64) fn contact(@builtin(global_invocation_id) gid:vec3u,@builtin(local_invocation_index) lane:u32){
  buildBounds(lane);
  let i=gid.x;if(i>=u.n){return;}var b=src[i];if(b.tags.x==0u){dst[i]=b;return;}var dp=vec3f(0);var count=0.0;var contactHit=false;var objectHit=false;
- let freeDebris=b.tags.x==3u&&!mounted(i);
+
  // Car cells never collide with each other. All other groups, including
  // newly activated children, retain their original visit order.
  let first=select(0u,adjacent[u.n*u.stride],b.tags.x==1u);
  // Expand outward to cover f32 rounding of the narrow-phase faces.
  let reach=vec3f(b.p.w)+(abs(b.p.xyz)+vec3f(1.0))*0.000004;
+ let lo=cells(b.p.xyz-reach);let hi=cells(b.p.xyz+reach);
  for(var k=first/32u;k<(u.n+31u)/32u;k++){
-  var mask=candidates(k,cells(b.p.xyz-reach),cells(b.p.xyz+reach));
+  var mask=candidates(k,lo,hi);
   while(mask!=0u){
    let j=k*32u+firstTrailingBit(mask);mask&=mask-1u;
   if(i==j){continue;}
   let group=src[j].tags.x;
   if(group==0u||(b.tags.x==1u&&group==1u)){continue;}
+  // A mask includes neighbours in a shared spatial cell. Reject false
+  // positives before loading the full state and checking connectivity.
+  let pos=src[j].p;
+  if(any(abs(pos.xyz-b.p.xyz)>reach+vec3f(pos.w))){continue;}
   let o=src[j];
   let link=linked[i*u.n+j];if(link==0xffffffffu){continue;}if(link>0u&&edgeState[link-1u].y>0.0){continue;}
   let c=shapeContact(b,o,i,j);if(c.w<=0.0){continue;}
@@ -304,19 +330,19 @@ fn candidates(k:u32,lo:vec3u,hi:vec3u)->u32{
   if(b.tags.x==2u&&o.tags.w!=0u&&n.y>.5&&(b.tags.y&16u)==0u){b.tags.y|=16u;b.measure.x+=1.0;}
   if(dot(b.v.xyz-o.v.xyz,n)<-.12){
    if(i<j){contactHit=true;}
-   if(freeDebris&&o.tags.x==4u){objectHit=true;}
+   if(b.tags.x==3u&&o.tags.x==4u){objectHit=true;}
   }
  }
  }
  if(contactHit&&(b.tags.y&4u)==0u){b.tags.y|=4u;b.hits.z+=1u;}
- if(objectHit&&(b.tags.y&8u)==0u){b.tags.y|=8u;b.hits.w+=1u;}
+ if(objectHit&&(b.tags.y&8u)==0u&&!mounted(i)){b.tags.y|=8u;b.hits.w+=1u;}
  b.p=vec4f(b.p.xyz+dp/max(1.0,count*.50),b.p.w);bounds(&b);dst[i]=b;
 }
 // A solid capsule spans each visible limb, rather than an invisible
 // distance constraint plus two disjoint endpoint spheres. The contact
 // gradient distributes the correction between both joint masses and
 // the contacted voxel; no passenger position clamp or seat glue.
-fn capsuleBox(a:Body,b:Body,v:Body,r:f32)->vec4f{
+fn capsuleDelta(a:Body,b:Body,v:Body,r:f32,which:u32)->vec4f{
  let lo=v.p.xyz-vec3f(v.p.w);let hi=v.p.xyz+vec3f(v.p.w);
  if(any(max(a.p.xyz,b.p.xyz)+vec3f(r)<lo)||any(min(a.p.xyz,b.p.xyz)-vec3f(r)>hi)){return vec4f(0);}
  var l=0.0;var h=1.0;
@@ -328,57 +354,88 @@ fn capsuleBox(a:Body,b:Body,v:Body,r:f32)->vec4f{
  }
  let t=(l+h)*.5;let p=mix(a.p.xyz,b.p.xyz,t);
  var sphere=a;sphere.p=vec4f(p,r);sphere.old=vec4f(mix(a.old.xyz,b.old.xyz,t),a.old.w);
- let c=sphereVoxel(sphere,v);
- // Encode t in a separate function call at the caller? pack t in w
- // by returning closest point t and recompute surface depth there.
- return vec4f(c.xyz,select(-1.0,t,c.w>0.0));
-}
-fn capsuleDelta(a:Body,b:Body,v:Body,r:f32,which:u32)->vec4f{
- let cap=capsuleBox(a,b,v,r);if(cap.w<0.0||dot(cap.xyz,cap.xyz)<.5){return vec4f(0);}
- let t=cap.w;let s=1.0-t;
- var sphere=a;sphere.p=vec4f(mix(a.p.xyz,b.p.xyz,t),r);sphere.old=vec4f(mix(a.old.xyz,b.old.xyz,t),a.old.w);
- let hit=sphereVoxel(sphere,v);let den=a.v.w*s*s+b.v.w*t*t+v.v.w;
- if(hit.w<=0.0||den<.000001){return vec4f(0);}
+ let hit=sphereVoxel(sphere,v);
+ if(hit.w<=0.0||dot(hit.xyz,hit.xyz)<.5){return vec4f(0);}
+ let s=1.0-t;
+ let den=a.v.w*s*s+b.v.w*t*t+v.v.w;
+ if(den<.000001){return vec4f(0);}
  let w=select(select(-v.v.w,b.v.w*t,which==1u),a.v.w*s,which==0u);
  return vec4f(hit.xyz*hit.w*w/den,1.0);
 }
-// Cache segment bounds after contact, using the same endpoint expansion
-// as capsuleBox. Only overlapping voxels need the distance minimization.
-var<workgroup> limbLo:array<vec3f,64>;
-var<workgroup> limbHi:array<vec3f,64>;
-@compute @workgroup_size(64) fn limbContact(@builtin(global_invocation_id) gid:vec3u,@builtin(local_invocation_index) lane:u32){
- let nc=u32(fitData[7].x);
- if(lane<nc){
-  let e=fitData[8u+lane];let a=src[u32(e.x)].p.xyz;let b=src[u32(e.y)].p.xyz;
-  limbLo[lane]=min(a,b)-vec3f(e.z);limbHi[lane]=max(a,b)+vec3f(e.z);
- }
- buildBounds(lane);
- let i=gid.x;if(i>=u.n){return;}var b=src[i];
- if(b.tags.x==0u){dst[i]=b;return;}
- var correction=vec3f(0);var count=0.0;
+// The same dispatch has two disjoint output domains. Four groups of
+// sixteen lanes evaluate voxel receivers. Each articulated receiver gets
+// a whole workgroup and traverses its capsule edges in source order.
+var<workgroup> delta:array<vec4f,512>;
+var<workgroup> occupied:array<atomic<u32>,16>;
+var<workgroup> degree:u32;
 
- if(b.tags.x==2u){
-  for(var k=1u;k<=adjacent[i*u.stride];k++){
-   let e=edges[adjacent[i*u.stride+k]];if(e.data.w<=0.0){continue;}
-   let A=src[e.ids.x];let B=src[e.ids.y];let which=select(1u,0u,i==e.ids.x);
-   let lo=min(A.p.xyz,B.p.xyz)-vec3f(e.data.w);
-   let hi=max(A.p.xyz,B.p.xyz)+vec3f(e.data.w);
-   for(var tile=0u;tile<(u.n+31u)/32u;tile++){
-    var mask=candidates(tile,cells(lo),cells(hi));
-    while(mask!=0u){
-     let j=tile*32u+firstTrailingBit(mask);mask&=mask-1u;
-     let v=src[j];if(v.tags.z==0u||v.tags.x==0u){continue;}
-    let c=capsuleDelta(A,B,v,e.data.w,which);correction+=c.xyz;count+=c.w;
+fn applyLimb(i:u32, sum:vec4f){
+ var b=src[i];
+ if(b.tags.x!=0u){
+  b.p=vec4f(b.p.xyz+sum.xyz/max(1.0,sum.w*.75),b.p.w);
+  bounds(&b);
+ }
+ dst[i]=b;
+}
+@compute @workgroup_size(64) fn limbContact(@builtin(workgroup_id) group:vec3u,@builtin(local_invocation_index) lane:u32){
+ let voxelGroups=(u.n+3u)/4u;
+ var sum=vec4f(0);
+ if(group.x<voxelGroups){
+  let i=group.x*4u+lane/16u;
+  let index=lane%16u;
+  let b=src[min(i,u.n-1u)];
+  let voxel=i<u.n && b.tags.x!=0u && b.tags.x!=2u && b.tags.z!=0u;
+  for(var base=0u;base<u.capsules;base+=16u){
+   var d=vec4f(0);
+   if(voxel && base+index<u.capsules){
+    let e=fitData[8u+base+index];
+    d=capsuleDelta(src[u32(e.x)],src[u32(e.y)],b,e.z,2u);
+   }
+   delta[lane]=d;
+   workgroupBarrier();
+   if(index==0u && voxel){
+    for(var j=0u;j<min(16u,u.capsules-base);j++){sum+=delta[lane+j];}
+   }
+   workgroupBarrier();
+  }
+  if(index==0u && i<u.n && b.tags.x!=2u){applyLimb(i,sum);}
+  return;
+ }
+ // The static incidence list omits non-capsule edges. Subdivision can
+ // activate voxels but never changes the articulated endpoint set.
+ let row=u.endpointBase+(group.x-voxelGroups)*u.endpointStride;
+ let i=adjacent[row];
+ if(lane==0u){degree=adjacent[row+1u];}
+ let n=workgroupUniformLoad(&degree);
+ for(var k=0u;k<n;k++){
+  if(lane<16u){atomicStore(&occupied[lane],0u);}
+  workgroupBarrier();
+  let e=edges[adjacent[row+2u+k]];
+  let a=src[e.ids.x];let b=src[e.ids.y];
+  let which=select(1u,0u,i==e.ids.x);
+  for(var j=lane;j<u.n;j+=64u){
+   if(src[j].tags.z==0u||src[j].tags.x==0u){continue;}
+   let d=capsuleDelta(a,b,src[j],e.data.w,which);
+   if(d.w>0.0){
+    delta[j]=d;
+    atomicOr(&occupied[j/32u],1u<<(j%32u));
+   }
+  }
+  workgroupBarrier();
+  // A parallel sum would reorder floating point contributions. Reduce
+  // only the occupied slots, in ascending voxel order like the reference.
+  if(lane==0u){
+   for(var word=0u;word<(u.n+31u)/32u;word++){
+    var bits=atomicLoad(&occupied[word]);
+    while(bits!=0u){
+     sum+=delta[word*32u+firstTrailingBit(bits)];
+     bits&=bits-1u;
     }
    }
   }
- }else if(b.tags.z!=0u){
-  for(var k=0u;k<nc;k++){
-   if(k<64u&&(any(limbHi[k]<b.p.xyz-vec3f(b.p.w))||any(limbLo[k]>b.p.xyz+vec3f(b.p.w)))){continue;}
-   let e=fitData[8u+k];let c=capsuleDelta(src[u32(e.x)],src[u32(e.y)],b,e.z,2u);correction+=c.xyz;count+=c.w;
-  }
+  workgroupBarrier();
  }
- b.p=vec4f(b.p.xyz+correction/max(1.0,count*.75),b.p.w);bounds(&b);dst[i]=b;
+ if(lane==0u){applyLimb(i,sum);}
 }
 @compute @workgroup_size(64) fn finish(@builtin(global_invocation_id) gid:vec3u){
  let i=gid.x;if(i>=u.n){return;}var b=src[i];if(b.tags.x==0u){dst[i]=b;return;}bounds(&b);
@@ -539,7 +596,19 @@ export class GPUCrash {
       lists[e.b].push(i);
     });
     this.stride = 1 + Math.max(...lists.map((a) => a.length));
-    const adjacent = new Uint32Array(this.n * this.stride + 1);
+    const coreSlots = [...new Set(scene.coreIds ?? [])].sort((a, b) => a - b);
+    const receivers = [];
+    scene.particles.forEach((body, id) => {
+      if (body.group !== 2) return;
+      const incident = lists[id].filter((j) => scene.bonds[j].capsuleRadius > 0);
+      receivers.push([id, incident.length, ...incident]);
+    });
+    this.endpointBase = this.n * this.stride + 2 + coreSlots.length;
+    this.endpointStride = Math.max(2, ...receivers.map((row) => row.length));
+    this.limbGroups = Math.ceil(this.n / 4) + receivers.length;
+    const adjacent = new Uint32Array(this.endpointBase + this.endpointStride * receivers.length);
+    adjacent.set([coreSlots.length, ...coreSlots], this.n * this.stride + 1);
+    receivers.forEach((row, i) => adjacent.set(row, this.endpointBase + i * this.endpointStride));
     // Store the immutable car prefix after the adjacency table. A splitting
     // parent can deactivate, but no car slot is recycled as debris.
     const firstOther = scene.particles.findIndex((body) => body.group !== 1);
@@ -708,7 +777,7 @@ export class GPUCrash {
     this.busy = true;
     const d = this.conn.device;
     const p = new ArrayBuffer(48);
-    new Uint32Array(p)[8] = this.layers;
+    new Uint32Array(p).set([this.layers, this.capsuleCount, this.endpointBase, this.endpointStride], 8);
     new Uint32Array(p).set([this.n, this.ne, barrier ? 1 : 0, this.stride]);
     new Float32Array(p).set([DT, gravity, friction, skipContacts ? 1 : 0], 4);
     let pending = false;
@@ -734,7 +803,7 @@ export class GPUCrash {
           // The layered dummy projection writes the current buffer in place.
           const binding = entry === "projectDummy" ? 1 - this.index : this.index;
           pass.setBindGroup(0, this.groups[binding]);
-          pass.dispatchWorkgroups(Math.ceil(n / 64));
+          pass.dispatchWorkgroups(entry === "limbContact" ? this.limbGroups : Math.ceil(n / 64));
           this.dispatches++;
           if (flip) this.index = 1 - this.index;
         };
