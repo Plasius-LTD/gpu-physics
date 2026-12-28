@@ -119,3 +119,12 @@ and wall response independent. Collect first differences before the
 unchanged audits and disallow acceptance of any partial run. Evaluate
 fusion only as an independent schedule on P with a workgroup fence
 before motion. Keep canonical bond evaluation parallel across groups.
+
+S splits contact generation from consumption across the two existing
+substep dispatches. Keep the same force law and time order as P. Transfer
+only frozen impulses and explicit birth witnesses across the dispatch
+boundary. This trades extra storage for independent contact, integration
+and sphere groups. An independent fused-wall mode keeps physical-law
+changes separate from scheduling. Scale the complete workload by repeating
+disjoint writable state under one submission and check raw agreement at
+each mapped frame. Do not infer single-scene latency from throughput.

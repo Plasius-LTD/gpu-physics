@@ -89,7 +89,10 @@ export function contactShader({
   capsules,
   unconstrained,
   sparse,
+  partitioned,
 }) {
+  const target = partitioned ? "transfer." : "";
+  const index = (i) => (partitioned ? "sourceOf(" + i + ")" : i);
   return `
 const person=${start}u;
 const links=array<vec3f,14>(${capsules.map(([a, b, r]) => "vec3f(" + a + ".," + b + ".," + r + ")").join(",")});
@@ -120,18 +123,22 @@ fn mask(p:vec3f,base:u32)->u32{
     : `var<workgroup> nearMin:vec3f;
 var<workgroup> nearMax:vec3f;
 `
-}var<workgroup> reaction:array<atomic<i32>,69>;
+}${
+    partitioned
+      ? ""
+      : `var<workgroup> reaction:array<atomic<i32>,69>;
 var<workgroup> counts:array<atomic<u32>,7>;
-fn centre(i:u32)->vec3f{return nodes[u.cells+i].xyz+state[i].d.xyz;}
+`
+  }fn centre(i:u32)->vec3f{return nodes[u.cells+i].xyz+state[${index("i")}].d.xyz;}
 fn radius(i:u32)->f32{return nodes[u.cells+i].w;}
 fn send(i:u32,j:vec3f){
  let base=3u*select(i-person,15u+i-firstChild,i>=firstChild);
  let q=vec3i(round(j*1048576.));
- for(var k=0u;k<3u;k++){atomicAdd(&reaction[base+k],q[k]);}
+ for(var k=0u;k<3u;k++){atomicAdd(&${target}reaction[base+k],q[k]);}
 }
 fn receive(i:u32)->vec3f{
  let j=3u*select(i-person,15u+i-firstChild,i>=firstChild);
- return vec3f(f32(atomicLoad(&reaction[j])),f32(atomicLoad(&reaction[j+1u])),f32(atomicLoad(&reaction[j+2u])))/1048576.;
+ return vec3f(f32(atomicLoad(&${target}reaction[j])),f32(atomicLoad(&${target}reaction[j+1u])),f32(atomicLoad(&${target}reaction[j+2u])))/1048576.;
 }
 // Each voxel lane owns its contact with a segment. Barycentric endpoint
 // weights preserve the line of action. Integer sums are scheduling independent.
@@ -145,8 +152,8 @@ fn pointContact(i:u32,a:u32,b:u32,r:f32,kind:u32)->vec3f{
  if(dot(delta,delta)>=extent*extent){return vec3f(0);}
  let dist=length(delta);let n=delta/max(dist,1e-7);
  let depth=extent-dist;
- atomicMax(&counts[3u+kind],bitcast<u32>(depth));
- let v=mix(state[a].v.xyz,state[b].v.xyz,t)-state[i].v.xyz;
+ atomicMax(&${target}counts[3u+kind],bitcast<u32>(depth));
+ let v=mix(state[${index("a")}].v.xyz,state[${index("b")}].v.xyz,t)-state[${index("i")}].v.xyz;
  let inv=1./nodes[i].y+(1.-t)*(1.-t)/nodes[a].y+t*t/nodes[b].y;
 ${
   unconstrained && !sparse
@@ -165,7 +172,7 @@ ${
  }
 `
 } if(j<=0.){return vec3f(0);}
- atomicAdd(&counts[kind],1u);
+ atomicAdd(&${target}counts[kind],1u);
  let f=n*j;
  send(a,f*(1.-t));if(a!=b){send(b,f*t);}
  return f;
@@ -177,14 +184,14 @@ ${
     ? ` let p=centre(i);
  if(i<191u||i>=firstChild){
   var m=select(mask(p,0u),0x1fffffffu,u.full!=0u);
-  if(m!=0u){atomicAdd(&counts[6],1u);}
+  if(m!=0u){atomicAdd(&${target}counts[6],1u);}
   while(m!=0u){
    let j=firstTrailingBit(m);m=m&(m-1u);
    if(j<15u){sum+=pointContact(i,person+j,person+j,radius(person+j),0u);}
    else{let l=links[j-15u];sum+=pointContact(i,u32(l.x),u32(l.y),l.z,1u);}
   }
  }
- if(state[parentId].d.w<0. && (i<person||i>=person+15u)){
+ if(${partitioned ? "(state[parentId].d.w<0. || breaking())" : "state[parentId].d.w<0."} && (i<person||i>=person+15u)){
   var m=select(mask(p,192u),255u,u.full!=0u);
   while(m!=0u){let j=firstChild+firstTrailingBit(m);m=m&(m-1u);
    if(j>i){sum+=pointContact(i,j,j,radius(j),2u);}
@@ -193,12 +200,12 @@ ${
 `
     : ` // Every capsule radius is bounded by each endpoint radius.
  let p=centre(i);let extent=vec3f(radius(i));
- if((i<191u || i>=firstChild)&&(u.full!=0u||(all(p+extent>=nearMin)&&all(p-extent<=nearMax)))){
-  atomicAdd(&counts[6],1u);
+ if((i<191u || i>=firstChild)&&(u.full!=0u||(all(p+extent>=${partitioned ? "low[0]" : "nearMin"})&&all(p-extent<=${partitioned ? "high[0]" : "nearMax"})))){
+  atomicAdd(&${target}counts[6],1u);
   for(var j=person;j<person+15u;j++){sum+=pointContact(i,j,j,radius(j),0u);}
   for(var j=0u;j<14u;j++){let l=links[j];sum+=pointContact(i,u32(l.x),u32(l.y),l.z,1u);}
  }
- if(state[parentId].d.w<0. && (i<person||i>=person+15u)){
+ if(${partitioned ? "(state[parentId].d.w<0. || breaking())" : "state[parentId].d.w<0."} && (i<person||i>=person+15u)){
   for(var j=max(firstChild,i+1u);j<u.cells;j++){sum+=pointContact(i,j,j,radius(j),2u);}
  }
 `

@@ -38,6 +38,7 @@ async function review() {
   console.log((await diagnoseC5GroundTorque()).trace[0].primaryTorqueError);
   console.log((await verifyRollingFloor())[0].slip);
   console.log((await benchmarkC5Cabin({split:true})).trace[0].capsuleHits);
+  console.log((await benchmarkC5Cabin({mode:"partitioned",replicas:2})).batch.replicaMatch);
   console.log((await captureC5Cabin({profile:true})).frames[1].xyz[0]);
   console.log((await diagnoseC5Cabin({left:"prune",right:"flight",rightReference:false})).first?.field);
   console.log((await benchmarkC5RigidImpact({articulated:true})).trace[0].neckDegrees);

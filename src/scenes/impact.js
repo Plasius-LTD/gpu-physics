@@ -184,7 +184,13 @@ ${articulated?.cabin ? fractureCode(articulated.cabin) : ""}var<workgroup> activ
 
 // Only this kernel mutates bond history. One lane per canonical bond.
 // No endpoint can update until all forces in this dispatch are frozen.
-@compute @workgroup_size(64) fn evaluate(@builtin(global_invocation_id) gid:vec3u){
+@compute @workgroup_size(64) fn evaluate(@builtin(global_invocation_id) gid:vec3u${articulated?.cabin?.partitioned ? ",@builtin(workgroup_id) group:vec3u" : ""}){${
+  articulated?.cabin?.partitioned
+    ? `
+ let groups=(u.edges+63u)/64u;
+ if(group.x>=groups){prepareContact(gid.x-groups*64u);return;}`
+    : ""
+}
  let j=gid.x;if(j>=u.edges){return;}
  let copy=jobs[gid.y];let base=copy*u.cells;let key=copy*u.edges+j;
  let link=bonds[j];let a=base+u32(link.axis.w);let b=base+u32(link.data.w);
@@ -571,7 +577,11 @@ export function auditImpact(
       ticks / 2 +
       activeSteps *
         (Math.ceil(mesh.edges / 64) +
-          (mesh.fused ? 0 : Math.ceil(cells.length / 64)) +
+          (mesh.partitioned
+            ? 8
+            : mesh.fused
+              ? 0
+              : Math.ceil(cells.length / 64)) +
           (mesh.balls ? 1 : 0)),
   };
 }
@@ -589,17 +599,10 @@ function engine(device, pipe, mesh, copies, loaded, reference, work, trace) {
     const { STORAGE, COPY_SRC, COPY_DST, UNIFORM, MAP_READ, INDIRECT } =
       GPUBufferUsage;
     const size = impactWords(mesh, copies) * 4;
-    const state = buffer(
-      copies * mesh.cells.length * stride * 4,
-      STORAGE | COPY_SRC,
-    );
-    const response = buffer(copies * mesh.edges * 32, STORAGE | COPY_SRC);
-    const pose = buffer(copies * 16, STORAGE | COPY_SRC);
-    const jobs = buffer(copies * 4, STORAGE);
-    const commands = buffer(mesh.balls ? 36 : 24, STORAGE | INDIRECT);
+    const replicas = mesh.replicas ?? 1;
     const originalN = mesh.balls && !mesh.journal;
     const staging = buffer(
-      size + (originalN ? 32 * 256 : 0),
+      size * replicas + (originalN ? 32 * 256 : 0),
       COPY_DST | MAP_READ,
     );
     const params = new Uint32Array([
@@ -633,67 +636,100 @@ function engine(device, pipe, mesh, copies, loaded, reference, work, trace) {
           values,
         ),
     );
-    const resources = [state, response, ...shared, pose, jobs, commands];
-    const read = [state, response, pose];
-    if (mesh.balls) {
-      const balls = buffer(
-        mesh.balls.byteLength,
-        STORAGE | COPY_SRC | COPY_DST,
-        mesh.balls,
+    // Replica runs share immutable geometry and uniforms. All writable
+    // state, including contact journals and indirect commands, is disjoint.
+    function createIsland() {
+      const state = buffer(
+        copies * mesh.cells.length * stride * 4,
+        STORAGE | COPY_SRC,
       );
-      resources.push(balls, buffer(mesh.cells.length * 16, STORAGE));
-      read.push(balls);
-      if (mesh.journal) {
-        const journal = buffer(
-          (mesh.rig?.cabin ? 248 : 192) * 4,
-          STORAGE | COPY_SRC,
+      const response = buffer(copies * mesh.edges * 32, STORAGE | COPY_SRC);
+      const pose = buffer(copies * 16, STORAGE | COPY_SRC);
+      const jobs = buffer(copies * 4, STORAGE);
+      const commands = buffer(mesh.balls ? 36 : 24, STORAGE | INDIRECT);
+      const resources = [state, response, ...shared, pose, jobs, commands];
+      const read = [state, response, pose];
+      if (mesh.balls) {
+        const balls = buffer(
+          mesh.balls.byteLength,
+          STORAGE | COPY_SRC | COPY_DST,
+          mesh.balls,
         );
-        resources.push(journal);
-        if (mesh.sparse) resources.push(buffer(mesh.cells.length * 4, STORAGE));
-        read.push(journal);
+        resources.push(
+          balls,
+          buffer(mesh.partitioned ? 16384 : mesh.cells.length * 16, STORAGE),
+        );
+        read.push(balls);
+        if (mesh.journal) {
+          const journal = buffer(
+            (mesh.rig?.cabin ? 248 : 192) * 4,
+            STORAGE | COPY_SRC,
+          );
+          resources.push(journal);
+          if (mesh.sparse)
+            resources.push(buffer(mesh.cells.length * 4, STORAGE));
+          read.push(journal);
+        }
       }
+      const groups = [
+        [5, 6, 7, 8],
+        [
+          0,
+          1,
+          3,
+          5,
+          7,
+          ...(mesh.partitioned
+            ? [2, 6, 9, 10]
+            : mesh.sparse
+              ? [6, 12]
+              : mesh.rig?.cabin
+                ? [6]
+                : []),
+        ],
+        mesh.fused
+          ? null
+          : [
+              0,
+              1,
+              2,
+              4,
+              5,
+              6,
+              7,
+              ...(mesh.balls ? [10] : []),
+              ...(mesh.sparse ? [12] : []),
+            ],
+        ...(mesh.balls
+          ? [
+              mesh.fused
+                ? [0, 1, 2, 4, 5, 6, 9, 11, ...(mesh.partitioned ? [10] : [])]
+                : [0, 2, 5, 6, 9, 10, ...(mesh.journal ? [11] : [])],
+            ]
+          : []),
+        ...(mesh.sparse ? [[0, 2, 5, 6]] : []),
+      ].map(
+        (slots, i) =>
+          slots &&
+          device.createBindGroup({
+            layout: pipe[i].getBindGroupLayout(0),
+            entries: slots.map((binding) => ({
+              binding,
+              resource: { buffer: resources[binding] },
+            })),
+          }),
+      );
+      return { read, groups, commands };
     }
-    const groups = [
-      [5, 6, 7, 8],
-      [0, 1, 3, 5, 7, ...(mesh.sparse ? [6, 12] : mesh.rig?.cabin ? [6] : [])],
-      mesh.fused
-        ? null
-        : [
-            0,
-            1,
-            2,
-            4,
-            5,
-            6,
-            7,
-            ...(mesh.balls ? [10] : []),
-            ...(mesh.sparse ? [12] : []),
-          ],
-      ...(mesh.balls
-        ? [
-            mesh.fused
-              ? [0, 1, 2, 4, 5, 6, 9, 11]
-              : [0, 2, 5, 6, 9, 10, ...(mesh.journal ? [11] : [])],
-          ]
-        : []),
-      ...(mesh.sparse ? [[0, 2, 5, 6]] : []),
-    ].map(
-      (slots, i) =>
-        slots &&
-        device.createBindGroup({
-          layout: pipe[i].getBindGroupLayout(0),
-          entries: slots.map((binding) => ({
-            binding,
-            resource: { buffer: resources[binding] },
-          })),
-        }),
-    );
+    const islands = Array.from({ length: replicas }, createIsland);
+    const { read, groups, commands } = islands[0];
     function copy(enc) {
       let offset = 0;
-      for (const b of read) {
-        enc.copyBufferToBuffer(b, 0, staging, offset, b.size);
-        offset += b.size;
-      }
+      for (const island of islands)
+        for (const b of island.read) {
+          enc.copyBufferToBuffer(b, 0, staging, offset, b.size);
+          offset += b.size;
+        }
     }
     let ticks = 0;
     const series = [];
@@ -722,21 +758,40 @@ function engine(device, pipe, mesh, copies, loaded, reference, work, trace) {
           pass.dispatchWorkgroups(1);
         } else {
           pass.setPipeline(pipe[0]);
-          pass.setBindGroup(0, groups[0]);
-          pass.dispatchWorkgroups(1);
+          for (const island of islands) {
+            pass.setBindGroup(0, island.groups[0]);
+            pass.dispatchWorkgroups(1);
+          }
           // When the fixture has no platen at all only the carrier can
           // advance. Otherwise GPU-written counts compact the active shells.
           if (reference || loaded) {
             for (let i = 0; i < stride * subdivisions; i++) {
-              stage("evaluate", Math.ceil(mesh.edges / 64));
+              stage(
+                mesh.partitioned ? "evaluateContacts" : "evaluate",
+                Math.ceil(mesh.edges / 64) + (mesh.partitioned ? 4 : 0),
+              );
               pass.setPipeline(pipe[1]);
-              pass.setBindGroup(0, groups[1]);
-              pass.dispatchWorkgroupsIndirect(commands, 0);
+              for (const island of islands) {
+                pass.setBindGroup(0, island.groups[1]);
+                if (mesh.partitioned)
+                  pass.dispatchWorkgroups(Math.ceil(mesh.edges / 64) + 4);
+                else pass.dispatchWorkgroupsIndirect(island.commands, 0);
+              }
               if (mesh.balls) {
-                stage(mesh.fused ? "exchangeAdvance" : "exchange", 1);
+                stage(
+                  mesh.partitioned
+                    ? "resolveAdvance"
+                    : mesh.fused
+                      ? "exchangeAdvance"
+                      : "exchange",
+                  mesh.partitioned ? 5 : 1,
+                );
                 pass.setPipeline(pipe[3]);
-                pass.setBindGroup(0, groups[3]);
-                pass.dispatchWorkgroupsIndirect(commands, 24);
+                for (const island of islands) {
+                  pass.setBindGroup(0, island.groups[3]);
+                  if (mesh.partitioned) pass.dispatchWorkgroups(5);
+                  else pass.dispatchWorkgroupsIndirect(island.commands, 24);
+                }
               }
               if (mesh.fused) continue;
               stage("advance", Math.ceil(mesh.cells.length / 64));
@@ -776,6 +831,15 @@ function engine(device, pipe, mesh, copies, loaded, reference, work, trace) {
           bytes = new Uint8Array(staging.getMappedRange().slice(0));
         } finally {
           staging.unmap();
+        }
+        if (replicas > 1) {
+          const first = bytes.subarray(0, size);
+          for (let j = 1; j < replicas; j++) {
+            const copy = bytes.subarray(j * size, (j + 1) * size);
+            if (!first.every((v, k) => copy[k] === v))
+              throw Error("Replica " + j + " diverged at tick " + ticks);
+          }
+          bytes = bytes.slice(0, size);
         }
         if (originalN) {
           const snapshots = new Float32Array(bytes.buffer, size);
@@ -851,27 +915,38 @@ export async function diagnoseC5GroundTorque({ reference = false } = {}) {
 function cabinOptions(split, mode) {
   if (
     typeof split !== "boolean" ||
-    !["baseline", "wall", "prune", "flight", "q", "q-ground", "fused"].includes(
-      mode,
-    )
+    ![
+      "baseline",
+      "wall",
+      "prune",
+      "flight",
+      "q",
+      "q-ground",
+      "fused",
+      "partitioned",
+      "fused-wall",
+    ].includes(mode)
   )
     throw new RangeError("Invalid cabin experiment");
   return { split, mode };
 }
 export async function benchmarkC5Cabin({
   mode = "baseline",
+  replicas = 1,
   split = true,
   reference = false,
   onProgress,
 } = {}) {
   if (typeof split !== "boolean") throw new RangeError("Invalid subdivision");
-  return runImpact(
-    { reference, onProgress },
-    false,
-    false,
-    true,
-    cabinOptions(split, mode),
-  );
+  if (
+    ![1, 2, 4, 8].includes(replicas) ||
+    (replicas > 1 && !["fused", "partitioned", "fused-wall"].includes(mode))
+  )
+    throw new RangeError("Invalid cabin scale");
+  return runImpact({ reference, onProgress }, false, false, true, {
+    ...cabinOptions(split, mode),
+    replicas,
+  });
 }
 async function runImpact(
   { copies = 1, loadedFraction = 1, reference = false, onProgress } = {},
@@ -901,10 +976,21 @@ async function runImpact(
     rigidSetup(mesh, miss);
     mesh.journal = !legacyDiagnostic;
     if (coupled) {
-      mesh.rig.cabin.unconstrained = !["wall", "q", "q-ground"].includes(
-        coupled.mode,
-      );
-      mesh.fused = mesh.rig.cabin.fused = coupled.mode === "fused";
+      mesh.rig.cabin.unconstrained = ![
+        "wall",
+        "q",
+        "q-ground",
+        "fused-wall",
+      ].includes(coupled.mode);
+      mesh.partitioned = mesh.rig.cabin.partitioned =
+        coupled.mode === "partitioned";
+      if (mesh.partitioned && mesh.cells.length !== 242)
+        throw Error("Unexpected contact partition size");
+      mesh.fused = mesh.rig.cabin.fused =
+        mesh.partitioned ||
+        coupled.mode === "fused" ||
+        coupled.mode === "fused-wall";
+      mesh.replicas = coupled.replicas ?? 1;
       mesh.rig.cabin.mode = coupled.mode;
       mesh.sparse = mesh.rig.cabin.sparse = [
         "q",
@@ -1021,6 +1107,19 @@ async function runImpact(
       ...result,
       ...(mesh.balls ? { miss, articulated } : {}),
       ...coupled,
+      ...(coupled
+        ? {
+            batch: {
+              instances: mesh.replicas,
+              slots: (mesh.cells.length + 2) * mesh.replicas,
+              bonds: mesh.edges * mesh.replicas,
+              capsules: mesh.rig.cabin.capsules.length * mesh.replicas,
+              dispatches: work.dispatches * mesh.replicas,
+              workgroups: work.workgroups * mesh.replicas,
+              replicaMatch: true,
+            },
+          }
+        : {}),
       trace,
       copies,
       loaded,

@@ -8,6 +8,8 @@
 
 ## [Unreleased]
 
+- Add a partitioned C5 exchange experiment, isolated fused wall control and full-cabin batch benchmark (#48).
+
 - Restore the verified cabin baseline, isolate experimental scheduling and report the first GPU state difference (#48).
 
 - Add cabin capture, stage diagnostics, conservative flight and force-gather selection, and bounded response for wall-supported children (#48).

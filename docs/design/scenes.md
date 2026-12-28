@@ -704,3 +704,64 @@ No other group can observe partial writes in this fixture. This removes
 32 dependent dispatches per displayed frame but also moves four advance
 groups onto one group. Test elapsed time separately on the target adapter.
 This schedule is specific to this bounded topology and remains experimental.
+
+### S · Partitioned exchange and batch scaling
+
+The physical R profile on Metal showed exchange plus advance at median
+4.72 ms and frozen bond evaluation at 1.90 ms in split passes. R fused
+consistently improved median latency, but its bracket p95 reached
+30.5 ms. Split-pass measurements include instrumentation overhead.
+
+The partitioned schedule maintains 65 dispatches per displayed frame.
+Each of the 32 substeps has two data dependencies.
+
+1. Seventeen groups evaluate 1,038 frozen bonds. Four independent groups
+   compute contacts from the same positions and velocities. A binary
+   reduction bounds the 15 passenger points. Cell lanes keep ordered
+   capsule and child evaluations and store signed fixed-point endpoint
+   reactions. The birth step reads the retiring parent's displacement
+   and velocity with each child's rest offset. Nothing commits the split
+   while another group can still read the parent.
+2. Four groups gather endpoint impulses and advance their own cells. Each
+   target consumes its signed reaction exactly once and clears it. The
+   fifth group reduces both sphere impulse streams in P's order and
+   updates them in separate lanes from frozen inputs. It also records
+   contacts and clears the remaining atomic counters. No cell lane reads
+   mutable sphere or neighbour positions during this dispatch.
+
+This exposes more parallel work but increases storage traffic and total
+workgroups per frame from 577 to 833. It still evaluates every structural
+edge and does not implement post-impact sleeping. Reject it on trajectory
+or audit failure. Use `diagnoseC5Cabin({left:"fused",right:"partitioned",rightReference:false})`
+and `diagnoseC5Cabin({left:"partitioned"})` with both split settings.
+Require exact agreement across 240 frames and final digest. Compare
+`captureC5Cabin({mode:"partitioned",profile:true})` with R as a separate
+diagnostic. Only use ordinary real-device resident timings for the budget.
+Keep the change off by default until the measured cost is understood.
+
+The independent `fused-wall` mode applies the supported-child response
+on R's schedule. Compare it against `wall` and its own exhaustive run.
+Compare depth against P in metres and relative to 57.5 mm child radius.
+A different trajectory after contact is expected versus the free-child
+law. Require zero direct secondary impulses, valid neck, mass and birth
+witnesses, and no sampled escape. Do not change these thresholds.
+
+#### Scaling protocol
+
+Run `benchmarkC5Cabin` with modes fused and partitioned and replica counts
+1, 2, 4, 8. These are synchronized independent crashes, not a single larger
+vehicle or inter-car contacts. Share read-only geometry, use separate
+writable buffers, issue each phase for all replicas, then the next phase,
+inside a single pass and queue submission per resident frame. Compare
+both split settings, then repeat with reversed schedule ordering. Discard
+incomplete pairs. Warm up as usual and report median, p95, p99 and max
+for each entire two-tick batch including the contact-heavy interval.
+Use a contemporaneous fused bracket for comparisons under variable load.
+
+Every mapped frame checks raw replica equality before auditing one copy.
+Resident final buffers must also match one another and the mapped result.
+The scale API returns totals in `batch`, including dormant slots and the
+two spheres per cabin. `trace`, `work`, hit counts and digest represent
+one verified replica. Compare each digest with the single-cabin result.
+Use timing for the entire batch without dividing by replica count to
+claim latency. Timed readback includes the extra replica comparison.

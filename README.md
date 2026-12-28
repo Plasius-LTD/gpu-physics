@@ -409,3 +409,14 @@ Metal. Use `diagnoseC5Cabin({split:false,left:"q-ground",right:"q",rightReferenc
 to compare identical Q shaders with only the initial scheduling changed.
 Inspect `runs[].passed`, `runs[].error`, `compared` and `first` before
 using a recording. See the [experiment table](docs/design/scenes.md#r--baseline-and-isolation).
+
+### Coupled scheduling experiments
+
+Use `benchmarkC5Cabin({mode:"partitioned",replicas:2})` to measure a pair
+of independent complete cabins in one submission. Each contains its own
+shell, rolling supports, articulated passenger, breakable panel and loose
+spheres. Choose 1, 2, 4 or 8 replicas. The default remains one P cabin.
+The schedule selector in the browser harness also exposes R fused and
+the separate fused-wall physical law. Timing is for the entire batch.
+Compare `batch` totals and per-cabin `work`, and see the
+[experiment protocol](docs/design/scenes.md#s--partitioned-exchange-and-batch-scaling).

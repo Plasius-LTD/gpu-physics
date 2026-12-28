@@ -1,3 +1,4 @@
+import { partitions } from "./cabin-partitions.js";
 import { releaseShader, contactShader, gatherShader } from "./cabin.js";
 // Two solid spheres on a rough floor. Only the first lies in the shell sweep.
 export function rigidSetup(mesh, miss) {
@@ -145,7 +146,10 @@ fn roll(old:Ball,total:vec4f,pair:vec4f,${
  return b;
 }
 
-${rig ? neckShader(rig) : ""}${rig?.cabin ? contactShader(rig.cabin) : ""}// One frozen read per endpoint, then reduce only the impulses on each sphere.
+${rig ? neckShader(rig) : ""}${rig?.cabin ? contactShader(rig.cabin) : ""}${
+  rig?.cabin?.partitioned
+    ? partitions
+    : `// One frozen read per endpoint, then reduce only the impulses on each sphere.
 // A single 256-lane group owns the complete independent shell.
 @compute @workgroup_size(256) fn exchange(@builtin(local_invocation_index) i:u32){
 ${rig?.cabin ? releaseShader(rig.cabin) : ""} let a=balls[0];let b=balls[1];
@@ -207,7 +211,8 @@ ${
      : ""
  }
 }
-`;
+`
+}`;
 export const floorShader = /* wgsl */ `
  let rest=nodes[u.cells+i];
  if(rest.y+offset.y<rest.w){

@@ -431,6 +431,8 @@ export interface C5CabinFrame extends C5RigidFrame {
   birthError:number;
 }
 export interface C5CabinBenchmark extends Omit<C5RigidBenchmark,"work"|"trace"> {
+  replicas:number;
+  batch:{instances:number;slots:number;bonds:number;capsules:number;dispatches:number;workgroups:number;replicaMatch:true};
   mode:CabinMode;
   split:boolean;
   work:C5CabinFrame;
@@ -438,6 +440,7 @@ export interface C5CabinBenchmark extends Omit<C5RigidBenchmark,"work"|"trace"> 
 }
 /** Coupled four-wheel C5 with passenger capsules and one eligible panel voxel. */
 export function benchmarkC5Cabin(options?:{
+  replicas?:1|2|4|8;
   mode?:CabinMode;
   split?:boolean;
   reference?:boolean;
@@ -463,7 +466,7 @@ export interface CabinRecording {
 /** Independent 60 Hz capture. baseline restores P. Pass mode wall to isolate the Q child impulse. */
 export function captureC5Cabin(options?:{split?:boolean;reference?:boolean;profile?:boolean;unconstrained?:boolean;mode?:CabinMode}):Promise<CabinRecording>;
 
-export type CabinMode="baseline"|"wall"|"prune"|"flight"|"q-ground"|"q"|"fused";
+export type CabinMode="baseline"|"wall"|"prune"|"flight"|"q-ground"|"q"|"fused"|"partitioned"|"fused-wall";
 export interface CabinComparison {
  split:boolean;
  compared:number;

@@ -532,3 +532,26 @@ test("cabin isolation preserves the P and Q shaders and never qualifies suppress
  assert.ok(report.runs.every(r=>!r.passed&&/clock/.test(r.error)));
  await assert.rejects(benchmarkC5Cabin({mode:"fake"}),/Invalid cabin/);
 });
+
+test("partitioned contact and advance preserve ordered two-dispatch substeps and reject no-op work",async t=>{
+ const {benchmarkC5Cabin}=await import("../src/scenes.js");
+ const {device,calls}=noOpDevice(t);
+ device.queue.onSubmittedWorkDone=async()=>{};
+ device.createComputePipelineAsync=async({compute})=>({name:compute.entryPoint,getBindGroupLayout(){}});
+ await assert.rejects(benchmarkC5Cabin({mode:"partitioned"}),/clock/);
+ assert.equal(calls.groups.length,650);
+ assert.deepEqual(calls.groups.slice(0,3).map(([p,n])=>[p.name,n]),[["classify",1],["evaluate",21],["exchange",5]]);
+});
+
+test("scaled cabins use distinct bindings in one pass and retain the final audit",async t=>{
+ const {benchmarkC5Cabin}=await import("../src/scenes.js");
+ const {device,calls,buffers}=noOpDevice(t);
+ device.queue.onSubmittedWorkDone=async()=>{};
+ device.createComputePipelineAsync=async({compute})=>({name:compute.entryPoint,getBindGroupLayout(){}});
+ await assert.rejects(benchmarkC5Cabin({mode:"partitioned",replicas:2}),/clock/);
+ assert.equal(calls.groups.length,1300);
+ assert.notEqual(calls.bindings[0][1][1].resource.buffer,calls.bindings[1][1][1].resource.buffer);
+ assert.ok(buffers.every(b=>b.destroyed));
+ await assert.rejects(benchmarkC5Cabin({mode:"flight",replicas:4}),/Invalid cabin scale/);
+ await assert.rejects(benchmarkC5Cabin({mode:"fused",replicas:16}),/Invalid cabin scale/);
+});
