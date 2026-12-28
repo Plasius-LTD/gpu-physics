@@ -47,52 +47,61 @@ Do not infer physical GPU throughput from software adapter timings.
 A capture encodes one pass per requested snapshot. Consecutive fixed steps
 inside a snapshot share a pass. All snapshots use one queue submission and
 one mapping of a reusable staging buffer. The public limit is 12 snapshots
-and 120 total ticks per call. Readback arrays belong to callers. The serial
-dummy projection uses its current state in place, avoiding a full buffer copy
-on each of 16 iterations. The sole invocation already reads and writes that
-same state for both serial sweeps.
+and 120 total ticks per call. Readback arrays belong to callers.
 
-Each contact workgroup rebuilds conservative bounds on contiguous groups
-of eight slots from its current source, including newly activated children.
-All invocations participate in the barrier before out-of-range slots return.
-The capacity is 512 slots and the fixed C5 scene uses 338. Traverse candidates
-in original order. Skip only disjoint groups and the already excluded car
-prefix for car-to-car contacts. Rebuild for limb contacts after body contact
-resolution. Cache up to 64 segment bounds, using the ordinary narrow phase
-for any additional segments. Keep the same time step, contact shapes, order,
-iteration count, fracture tests and dispatch counts. A 48 m/s cross-block
-fixture compares direct impact, disabled contacts and a 1 mm near miss. It
-tests a sampled impact, so it does not establish continuous detection.
+Each sweep schedules distance, angle and hinge operations in dependency
+layers. Each endpoint's next operation must follow its preceding operation.
+At most eight independent operations share a layer, with a storage barrier
+between layers. Repeated endpoints in a hinge still combine their gradients.
+Two sweeps, sixteen contact iterations and all 84 dispatches per C5 tick remain.
 
-### Performance observations for PR #49
+The workgroup builds per-axis occupancy masks over the current positions.
+Each word covers 32 consecutive body IDs. Mark every cell touched by each
+active body's bounds. The cell mapping is monotonic and clamps overflow to
+its end cells. Intersect the three axis masks and visit set bits in ascending
+order, then use the original narrow phase. Clamping can admit extra pairs
+but cannot exclude an intersecting interval. Rebuild before limb evaluation
+because the preceding projection can move either endpoint. Dormant children
+enter the masks immediately upon activation. Capacity remains 512 slots.
+Controls include a dense overlapping cluster beyond the grid boundary,
+a pair spanning bit 31 and the next word, and 48 m/s impact, near miss
+and disabled-contact cases. These are discrete tests, not continuous detection.
 
-Chromium 156.0.8078.79 on Google SwiftShader (software WebGPU) ran the original
-C5 solver, the packed bb66803 package and this revision in separate pages on
-the same machine. The original adapter uses the same audit, fragment analysis
-and drawing functions as the consumer. Each C5 session advanced 104 ticks,
-warmed up four single steps and recorded 24 one-tick samples through tick
-132. Each seeded closed chamber warmed up four two-tick steps, then ran
-40 two-tick samples. Each cell reports median / nearest-rank p95 in ms.
+### Intact release across devices
 
-| Workload | Public step | GPU pass | Wait for map | Decode + audit | Separate canvas draw |
-|---|---:|---:|---:|---:|---:|
-| Original C5 | 205.1 / 250.7 | 199.2 / 244.7 | 200.8 / 245.8 | 4.3 / 6.4 | 11.9 / 18.2 |
-| C5 bb66803 | 225.5 / 276.4 | 218.7 / 266.5 | 219.5 / 268.6 | 4.6 / 10.2 | 11.5 / 23.6 |
-| C5 revised | 89.1 / 100.7 | 82.6 / 96.4 | 83.6 / 97.2 | 3.5 / 5.5 | 11.0 / 17.8 |
-| Chamber bb66803 | 17.0 / 24.5 | 14.8 / 21.3 | 16.2 / 23.5 | 0.7 / 1.4 | 14.2 / 18.5 |
-| Chamber revised | 12.0 / 15.1 | 10.3 / 13.3 | 11.4 / 14.4 | 0.5 / 0.6 | 11.2 / 14.5 |
+An Apple M2 Max run of 1825a89 reached tick 480 with no sampled complete
+detached panel. Two-cell debris did not satisfy the existing three-cell
+requirement. The original lower front panels used weaker cohesion (0.10)
+than their clips (0.11). A small trajectory change could produce cracking
+before detachment. The revised negative-Z lower cover uses the same 0.32
+cohesion as the side panels and 0.06 clips. The other lower panel retains
+0.10 and 0.11. The scales remain independent. All failures still require
+measured load. No time trigger, unconditional detachment or relaxation of
+the sampled acceptance rules is used. These dimensionless limits describe
+a constructed test fixture, not calibrated material properties.
 
-GPU pass times use optional WebGPU timestamp queries in the test harness.
-Wall measurements use performance.now. Mapping waits include queued compute,
-so adding the two columns would double count work. Median command encoding
-and submission each took at most 0.1 ms. Draw includes a one-pixel flush of
-a 960 × 540 canvas. Instrumentation, load and run order affect these numbers.
-The original and bb66803 shaders are identical, as are the chamber shaders
-before and after. Differences between those identical kernels are not a
-measure of JavaScript module overhead.
+### Physical baseline and frame budget
 
-The revised C5 sustained 11.19 simulated ticks per wall second excluding
-drawing, versus 4.33 before. A separate five-frame capture test reached
-11.30 ticks per second and cut five mappings to one. At 120 simulated ticks
-per second this adapter still requires buffering or offline playback. No
-physical GPU or real-time browser frame rate is certified by these tests.
+With four warm-up frames and 236 measured two-tick frames through tick
+480, Chrome on an Apple M2 Max reported these times in milliseconds.
+This is the original whole-step harness, separate from the new benchmark.
+
+| C5 revision | GPU median / p95 / p99 / max | Wall median / p95 / p99 / max |
+|---|---|---|
+| bb66803 | 29.426 / 29.884 / 29.950 / 30.147 | 32.8 / 34.4 / 35.0 / 35.3 |
+| 1825a89 | 20.120 / 21.037 / 21.824 / 22.479 | 23.2 / 24.4 / 25.9 / 26.5 |
+
+At 60 Hz, the target is strictly under 5 ms for both 120 Hz ticks together.
+The 1825a89 closed chamber had a 2.0 ms median wall cost but an 11.9 ms
+outlier over 596 frames. Neither historical wall-time run met the strict
+worst-frame requirement.
+
+Run benchmarkPhysicsScene on an installed candidate. Each mode warms up
+ten frames on a separate solver and times 240 fresh frames. Queue wait
+includes GPU execution and scheduling. Never sum it with GPU timestamps.
+Timestamp resolution is device dependent. Per-tick values halve two-tick
+samples. Resident mode checks a snapshot only after the last measured
+queue completion. The paired mode also maps and audits every frame.
+Final state bytes must match. Contact counters come from the readback run.
+Timing and physics qualification are separate. Run verifyPhysicsScenes as
+well and retain the adapter identity with both reports.

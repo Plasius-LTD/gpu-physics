@@ -147,7 +147,7 @@ export function audit(balls) {
   }
   return { finite, maxOverlap, minY, maxSpeed, outside };
 }
-export async function connectGPU() {
+export async function connectGPU(timestamps = false) {
   if (!globalThis.navigator?.gpu)
     throw Error(
       "WebGPU unavailable. Try a current Chrome or Edge on a WebGPU-capable device.",
@@ -165,7 +165,11 @@ export async function connectGPU() {
     isFallbackAdapter:
       info?.isFallbackAdapter ?? adapter.isFallbackAdapter ?? null,
   };
-  const device = await adapter.requestDevice();
+  const device = await adapter.requestDevice(
+    timestamps && adapter.features?.has("timestamp-query")
+      ? { requiredFeatures: ["timestamp-query"] }
+      : undefined,
+  );
   try {
     const shader = device.createShaderModule({ code: WGSL });
     const diagnostics = await shader.getCompilationInfo();
@@ -253,6 +257,9 @@ export class ChamberGPU {
   async run(ticks, options) {
     return (await this.capture(1, ticks, options))[0];
   }
+  copyFrame(encoder, offset) {
+    encoder.copyBufferToBuffer(this.buffers[this.current], 0, this.staging, offset, this.bytes);
+  }
   async capture(
     count,
     ticks,
@@ -264,6 +271,7 @@ export class ChamberGPU {
       seed = 1,
       skipCollision = false,
     } = {},
+    probe,
   ) {
     if (!Number.isInteger(ticks) || ticks < 1 || ticks > 1200)
       throw Error("Invalid tick count");
@@ -290,7 +298,7 @@ export class ChamberGPU {
       const encoder = d.createCommandEncoder();
       const frames = [];
       for (let i = 0; i < count; i++) {
-        const pass = encoder.beginComputePass();
+        const pass = encoder.beginComputePass(probe?.pass);
         const dispatch = (name) => {
           pass.setPipeline(this.conn.pipelines[name]);
           pass.setBindGroup(0, this.groups[this.current]);
@@ -306,12 +314,28 @@ export class ChamberGPU {
         }
         pass.end();
         const offset = i * frameBytes;
-        encoder.copyBufferToBuffer(this.buffers[this.current], 0, this.staging, offset, this.bytes);
+        if (!probe?.resident) this.copyFrame(encoder, offset);
         this.ticks += ticks;
         frames.push({ ticks: this.ticks, dispatches: this.dispatches, collisionDispatches: this.collisionDispatches });
       }
       d.queue.submit([encoder.finish()]);
+      if (probe) {
+        await probe.submitted();
+        if (probe.resident) {
+          if (!probe.final) {
+            popped = true;
+            const error = await d.popErrorScope();
+            if (error) throw Error(error.message);
+            return [];
+          }
+          // Snapshot once outside the resident timing window.
+          const snapshot = d.createCommandEncoder();
+          this.copyFrame(snapshot, 0);
+          d.queue.submit([snapshot.finish()]);
+        }
+      }
       await this.staging.mapAsync(GPUMapMode.READ, 0, size);
+      if (probe) probe.mapped = performance.now();
       let copy;
       try {
         copy = this.staging.getMappedRange(0, size).slice(0);
@@ -321,6 +345,7 @@ export class ChamberGPU {
       popped = true;
       const error = await d.popErrorScope();
       if (error) throw Error(error.message);
+      if (probe?.final) probe.bytes = new Uint8Array(copy);
       return frames.map((stats, index) => {
         const offset = index * frameBytes;
         const fp = new Float32Array(copy, offset, frameBytes / 4),

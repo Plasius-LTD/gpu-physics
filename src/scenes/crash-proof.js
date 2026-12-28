@@ -390,6 +390,20 @@ export async function proof(conn, { full = true, onProgress = () => {}, onFrame 
   check(boundaryControl.impactVelocity > 1 && impact.bodies[8].v[0] < 47 &&
     near(boundaryControl.skippedVelocity, 0) && near(boundaryControl.missVelocity, 0),
     "High-speed cross-block contact or clearance failed " + JSON.stringify(boundaryControl));
+  // Crossing word 31/32 must not drop a moving pair. The dormant prefix
+  // and mixed dense cluster also exercise clamped spatial bins.
+  const dense = Array.from({ length: 40 }, (_, i) =>
+    body([i < 31 ? -12 : -12 + (i - 31) * 0.04, 1, 0], [i === 31 ? 6 : 0, 0, 0],
+      0.12, 1, i < 31 ? 0 : 4));
+  const overlap = await mini(dense, [], {});
+  const omitted = await mini(dense, [], { skipContacts: true });
+  const spread = (r) => r.bodies[39].p[0] - r.bodies[31].p[0];
+  check(overlap.bodies.every(b => [...b.p, ...b.v].every(Number.isFinite)) &&
+    spread(overlap) > spread(omitted) + 0.1, "Dense cross-word contacts failed");
+  const cross = dense.slice(0,33);
+  cross[32].p[0] = -11.73;
+  const crossed = await mini(cross, [], {});
+  check(crossed.bodies[32].v[0] > 0.1, "Cross-word moving pair missed");
   const samples = [];
   if (full) {
     const scene = makeScene();

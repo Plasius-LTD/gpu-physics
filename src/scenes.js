@@ -181,3 +181,17 @@ export async function verifyPhysicsScenes({
     crash.device.destroy();
   }
 }
+
+import { runBenchmark } from "./scenes/benchmark.js";
+
+export async function benchmarkPhysicsScene(id, { onProgress } = {}) {
+  const spec = prepare(id, {});
+  if (onProgress !== undefined && typeof onProgress !== "function")
+    throw new TypeError("Expected an onProgress callback");
+  const conn = await (id === "crash" ? connect(true) : connectGPU(true));
+  try {
+    return await runBenchmark(id, conn, spec, onProgress);
+  } finally {
+    conn.device.destroy();
+  }
+}

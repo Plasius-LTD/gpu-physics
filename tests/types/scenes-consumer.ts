@@ -1,5 +1,6 @@
 import {
   openPhysicsScene,
+  benchmarkPhysicsScene,
   verifyPhysicsScenes,
   STEP,
   type Vec3,
@@ -22,6 +23,13 @@ async function review() {
   } finally {
     chamber.dispose();
   }
+  const report = await benchmarkPhysicsScene("closed", {
+    onProgress: (s) => console.log(s.mode, s.frame),
+  });
+  console.log(
+    report.resident.summary.gpuMs?.p95,
+    report.readback.worstContact?.ticks,
+  );
   await verifyPhysicsScenes({ onFrame: (s) => console.log(s.ticks * STEP) });
   // @ts-expect-error crash options cannot control a chamber
   await openPhysicsScene("closed", { belt: true });

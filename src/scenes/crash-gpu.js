@@ -2,7 +2,7 @@ import { DT } from "./crash.js";
 const WGSL = /* wgsl */ `
 struct Body { p:vec4f, v:vec4f, old:vec4f, tags:vec4u, hits:vec4u, measure:vec4f }
 struct Edge { ids:vec4u, data:vec4f }
-struct Params { n:u32, edges:u32, barrier:u32, stride:u32,dt:f32,gravity:f32,friction:f32,pad2:f32 }
+struct Params { n:u32, edges:u32, barrier:u32, stride:u32,dt:f32,gravity:f32,friction:f32,pad2:f32,layers:u32 }
 @group(0) @binding(0) var<storage,read> src:array<Body>;
 @group(0) @binding(1) var<storage,read_write> dst:array<Body>;
 @group(0) @binding(2) var<storage,read> edges:array<Edge>;
@@ -167,7 +167,7 @@ fn splitTrigger(i:u32)->bool{
  }
  b.p=vec4f(b.p.xyz+correction/max(1.0,count*.46),b.p.w);bounds(&b);dst[i]=b;
 }
-// A single invocation solves the small articulated island sequentially,
+// Ordered layers solve the small articulated island,
 // avoiding Jacobi averaging of heavily connected torso constraints.
 // All mass-weighted corrections act on real dynamic participants.
 fn move4(ids:vec4u,g0:vec3f,g1:vec3f,g2:vec3f,g3:vec3f,error:f32,k:f32){
@@ -191,38 +191,48 @@ fn move4(ids:vec4u,g0:vec3f,g1:vec3f,g2:vec3f,g3:vec3f,error:f32,k:f32){
   var b=dst[ids[i]];b.p=vec4f(b.p.xyz+gradient[i]*(weights[i]*lambda*scale),b.p.w);dst[ids[i]]=b;
  }
 }
-@compute @workgroup_size(1) fn projectDummy(@builtin(global_invocation_id) gid:vec3u){
- if(gid.x!=0u){return;}
- // A reverse binding makes dst the current state. Only this invocation writes it.
- let nc=u32(fitData[7].x);let nd=u32(fitData[7].y);let na=u32(fitData[7].z);let nh=u32(fitData[7].w);
- let base=8u+nc;
- // Two serial sweeps per contact iteration: distance first, then angular.
- for(var sweep=0u;sweep<2u;sweep++){
-  for(var k=0u;k<nd;k++){
+// Each layer touches disjoint bodies. On a shared body every operation
+// still sees the result of its immediate predecessor in the original sweep.
+fn solveRig(op:u32,base:u32,nd:u32,na:u32){
+ if(op<nd){
+   let k=op;
    let index=u32(fitData[base+k].x);let e=edges[index];let a=dst[e.ids.x];let b=dst[e.ids.y];
-   let diff=a.p.xyz-b.p.xyz;let len=length(diff);if(len<1e-6){continue;}
+   let diff=a.p.xyz-b.p.xyz;let len=length(diff);if(len<1e-6){return;}
    let n=diff/len;move4(vec4u(e.ids.x,e.ids.y,e.ids.y,e.ids.y),n,-n,vec3f(0),vec3f(0),len-e.data.x,1.0);
-  }
-  let angleBase=base+nd;
-  for(var k=0u;k<na;k++){
+   return;
+ }
+ let angleBase=base+nd;
+ if(op<nd+na){
+   let k=op-nd;
    let desc=fitData[angleBase+2u*k];let data=fitData[angleBase+2u*k+1u];let ids=vec3u(desc.xyz);
    let a=dst[ids.x];let b=dst[ids.y];let c=dst[ids.z];let x=a.p.xyz-b.p.xyz;let y=c.p.xyz-b.p.xyz;
-   let lx=length(x);let ly=length(y);if(min(lx,ly)<1e-6){continue;}
+   let lx=length(x);let ly=length(y);if(min(lx,ly)<1e-6){return;}
    let X=x/lx;let Y=y/ly;let cosine=clamp(dot(X,Y),-1.0,1.0);
    let clamped=clamp(cosine,data.x,data.y);
    let hard=abs(cosine-clamped)>1e-6;let targetCos=select(desc.w,clamped,hard);
    let gx=(Y-X*cosine)/lx;let gy=(X-Y*cosine)/ly;
    move4(vec4u(ids.x,ids.y,ids.z,ids.z),gx,-gx-gy,gy,vec3f(0),cosine-targetCos,select(data.z,1.0,hard));
-  }
-  let hingeBase=angleBase+2u*na;
-  for(var k=0u;k<nh;k++){
+   return;
+ }
+ let hingeBase=angleBase+2u*na;
+ let k=op-nd-na;
    let ids=vec4u(fitData[hingeBase+2u*k]);let data=fitData[hingeBase+2u*k+1u];
    let x=dst[ids.y].p.xyz-dst[ids.x].p.xyz;let y=dst[ids.w].p.xyz-dst[ids.z].p.xyz;
-   let lx=length(x);let ly=length(y);if(min(lx,ly)<1e-6){continue;}
+   let lx=length(x);let ly=length(y);if(min(lx,ly)<1e-6){return;}
    let X=x/lx;let Y=y/ly;let cosine=clamp(dot(X,Y),-1.0,1.0);
-   let clamped=clamp(cosine,data.x,data.y);if(abs(cosine-clamped)<1e-6){continue;}
+   let clamped=clamp(cosine,data.x,data.y);if(abs(cosine-clamped)<1e-6){return;}
    let gx=(Y-X*cosine)/lx;let gy=(X-Y*cosine)/ly;
    move4(ids,-gx,gx,-gy,gy,cosine-clamped,1.0);
+}
+@compute @workgroup_size(8) fn projectDummy(@builtin(local_invocation_index) lane:u32){
+ let sizes=vec4u(fitData[7]);
+ let base=8u+sizes.x;
+ let schedule=base+sizes.y+2u*(sizes.z+sizes.w);
+ for(var sweep=0u;sweep<2u;sweep++){
+  for(var layer=0u;layer<u.layers;layer++){
+   let task=fitData[schedule+2u*layer+lane/4u][lane%4u];
+   if(task>=0.0){solveRig(u32(task),base,sizes.y,sizes.z);}
+   storageBarrier();
   }
  }
 }
@@ -240,21 +250,36 @@ fn mounted(i:u32)->bool{
   }
  }return false;
 }
-// Each workgroup builds a conservative index of the current positions.
-// The 338-slot scene fits 64 blocks of eight. Do not reuse these bounds
-// across projection or contact sweeps: both can change every position.
-var<workgroup> blockLo:array<vec3f,64>;
-var<workgroup> blockHi:array<vec3f,64>;
-fn buildBounds(lane:u32){
- var lo=vec3f(1e30);var hi=-lo;
- for(var j=lane*8u;j<min(u.n,(lane+1u)*8u);j++){
-  if(src[j].tags.x==0u){continue;}
-  let p=src[j].p;lo=min(lo,p.xyz-vec3f(p.w));hi=max(hi,p.xyz+vec3f(p.w));
- }
- blockLo[lane]=lo;blockHi[lane]=hi;workgroupBarrier();
+// Position intervals map onto three independent 32-cell axes. Clamp
+// overflow into the end cells. A shared bit can only add a candidate.
+var<workgroup> bins:array<atomic<u32>,1536>;
+fn cells(pos:vec3f)->vec3u{
+ return vec3u(clamp(floor(pos*vec3f(2.,4.,4.)+vec3f(20.,4.,16.)),vec3f(0.),vec3f(31.)));
 }
-fn disjoint(k:u32,lo:vec3f,hi:vec3f)->bool{
- return any(hi<blockLo[k])||any(lo>blockHi[k]);
+fn insert(offset:u32,lo:u32,hi:u32,bit:u32){
+ for(var k=lo;k<=hi;k++){atomicOr(&bins[offset+k],bit);}
+}
+fn gather(offset:u32,lo:u32,hi:u32)->u32{
+ var bits=0u;
+ for(var k=lo;k<=hi;k++){bits|=atomicLoad(&bins[offset+k]);}
+ return bits;
+}
+fn buildBounds(lane:u32){
+ for(var j=lane;j<u.n;j+=64u){
+  if(src[j].tags.x==0u){continue;}
+  let p=src[j].p;let lo=cells(p.xyz-vec3f(p.w));let hi=cells(p.xyz+vec3f(p.w));
+  let start=(j/32u)*96u;let bit=1u<<(j%32u);
+  insert(start,lo.x,hi.x,bit);insert(start+32u,lo.y,hi.y,bit);insert(start+64u,lo.z,hi.z,bit);
+ }
+ workgroupBarrier();
+}
+fn candidates(k:u32,lo:vec3u,hi:vec3u)->u32{
+ let start=k*96u;
+ let x=gather(start,lo.x,hi.x);
+ if(x==0u){return 0u;}
+ let xy=x&gather(start+32u,lo.y,hi.y);
+ if(xy==0u){return 0u;}
+ return xy&gather(start+64u,lo.z,hi.z);
 }
 @compute @workgroup_size(64) fn contact(@builtin(global_invocation_id) gid:vec3u,@builtin(local_invocation_index) lane:u32){
  buildBounds(lane);
@@ -265,9 +290,10 @@ fn disjoint(k:u32,lo:vec3f,hi:vec3f)->bool{
  let first=select(0u,adjacent[u.n*u.stride],b.tags.x==1u);
  // Expand outward to cover f32 rounding of the narrow-phase faces.
  let reach=vec3f(b.p.w)+(abs(b.p.xyz)+vec3f(1.0))*0.000004;
- for(var k=first/8u;k<(u.n+7u)/8u;k++){
-  if(disjoint(k,b.p.xyz-reach,b.p.xyz+reach)){continue;}
-  for(var j=max(first,k*8u);j<min(u.n,(k+1u)*8u);j++){
+ for(var k=first/32u;k<(u.n+31u)/32u;k++){
+  var mask=candidates(k,cells(b.p.xyz-reach),cells(b.p.xyz+reach));
+  while(mask!=0u){
+   let j=k*32u+firstTrailingBit(mask);mask&=mask-1u;
   if(i==j){continue;}
   let group=src[j].tags.x;
   if(group==0u||(b.tags.x==1u&&group==1u)){continue;}
@@ -337,9 +363,11 @@ var<workgroup> limbHi:array<vec3f,64>;
    let A=src[e.ids.x];let B=src[e.ids.y];let which=select(1u,0u,i==e.ids.x);
    let lo=min(A.p.xyz,B.p.xyz)-vec3f(e.data.w);
    let hi=max(A.p.xyz,B.p.xyz)+vec3f(e.data.w);
-   for(var tile=0u;tile<(u.n+7u)/8u;tile++){
-    if(disjoint(tile,lo,hi)){continue;}
-    for(var j=tile*8u;j<min(u.n,(tile+1u)*8u);j++){let v=src[j];if(v.tags.z==0u||v.tags.x==0u){continue;}
+   for(var tile=0u;tile<(u.n+31u)/32u;tile++){
+    var mask=candidates(tile,cells(lo),cells(hi));
+    while(mask!=0u){
+     let j=tile*32u+firstTrailingBit(mask);mask&=mask-1u;
+     let v=src[j];if(v.tags.z==0u||v.tags.x==0u){continue;}
     let c=capsuleDelta(A,B,v,e.data.w,which);correction+=c.xyz;count+=c.w;
     }
    }
@@ -398,7 +426,7 @@ function readFour(view, j) {
   return [view[j], view[j + 1], view[j + 2], view[j + 3]];
 }
 
-export async function connect() {
+export async function connect(timestamps = false) {
   if (!globalThis.navigator?.gpu) throw Error("WebGPU is unavailable in this browser");
   const adapter = await navigator.gpu.requestAdapter({ powerPreference: "high-performance" });
   if (!adapter) throw Error("No WebGPU adapter");
@@ -410,7 +438,11 @@ export async function connect() {
       device: i?.device ?? "",
       isFallbackAdapter: i?.isFallbackAdapter ?? adapter.isFallbackAdapter ?? null,
     };
-  const device = await adapter.requestDevice();
+  const device = await adapter.requestDevice(
+    timestamps && adapter.features?.has("timestamp-query")
+      ? { requiredFeatures: ["timestamp-query"] }
+      : undefined,
+  );
   try {
     const module = device.createShaderModule({ code: WGSL });
     const compilation = await module.getCompilationInfo();
@@ -453,6 +485,21 @@ export async function connect() {
     throw error;
   }
 }
+// Topological layers preserve the exact sequence at each endpoint.
+// Eight independent operations fit in one workgroup. A repeated hinge
+// endpoint participates once in scheduling and still uses move4 on GPU.
+export function rigLayers(operations) {
+  const next = new Map();
+  const layers = [];
+  operations.forEach((ids, index) => {
+    let level = Math.max(0, ...ids.map((id) => next.get(id) ?? 0));
+    while (layers[level]?.length === 8) level++;
+    (layers[level] ??= []).push(index);
+    for (const id of ids) next.set(id, level + 1);
+  });
+  return layers;
+}
+
 export class GPUCrash {
   constructor(conn, scene) {
     this.buffers = [];
@@ -513,10 +560,19 @@ export class GPUCrash {
           .filter(({ e }) => scene.particles[e.a].group === 2 && scene.particles[e.b].group === 2)
           .map(({ i }) => i)
       : [];
-    const count = 8 + capsules.length + dummyEdges.length + 2 * angles.length + 2 * hinges.length;
+    const layers = rigLayers([
+      ...dummyEdges.map((i) => [scene.bonds[i].a, scene.bonds[i].b]),
+      ...angles.map((a) => a.ids),
+      ...hinges.map((h) => h.ids),
+    ]);
+    this.layers = layers.length;
+    const schedule = 8 + capsules.length + dummyEdges.length + 2 * (angles.length + hinges.length);
+    const count = schedule + 2 * this.layers;
     this.fit = buf(count * 16, RW);
     const rest = new Float32Array(this.n * 4),
       fit = new Float32Array(count * 4);
+    fit.fill(-1, schedule * 4);
+    layers.forEach((ops, i) => fit.set(ops, schedule * 4 + i * 8));
     fit.set([capsules.length, dummyEdges.length, angles.length, hinges.length], 28);
     capsules.forEach((e, i) => fit.set([e.a, e.b, e.capsuleRadius, 0], (8 + i) * 4));
     let cursor = 8 + capsules.length;
@@ -563,7 +619,7 @@ export class GPUCrash {
     }
     d.queue.writeBuffer(this.rest, 0, rest);
     d.queue.writeBuffer(this.fit, 0, fit);
-    this.param = buf(32, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
+    this.param = buf(48, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
     this.staging = buf(this.bytes + this.edgeBytes, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST);
     const raw = new ArrayBuffer(this.bytes),
       f = new Float32Array(raw),
@@ -627,6 +683,10 @@ export class GPUCrash {
   async run(ticks, options) {
     return (await this.capture(1, ticks, options))[0];
   }
+  copyFrame(encoder, offset) {
+    encoder.copyBufferToBuffer(this.b[this.index], 0, this.staging, offset, this.bytes);
+    encoder.copyBufferToBuffer(this.es, 0, this.staging, offset + this.bytes, this.edgeBytes);
+  }
   async capture(
     count,
     ticks,
@@ -640,13 +700,15 @@ export class GPUCrash {
       skipLimbs = false,
       skipRig = false,
     } = {},
+    probe,
   ) {
     if (!this.buffers.length) throw Error("Crash simulation disposed");
     if (this.busy || !Number.isInteger(ticks) || ticks < 1 || ticks > 720)
       throw Error("Bad or concurrent tick request");
     this.busy = true;
     const d = this.conn.device;
-    const p = new ArrayBuffer(32);
+    const p = new ArrayBuffer(48);
+    new Uint32Array(p)[8] = this.layers;
     new Uint32Array(p).set([this.n, this.ne, barrier ? 1 : 0, this.stride]);
     new Float32Array(p).set([DT, gravity, friction, skipContacts ? 1 : 0], 4);
     let pending = false;
@@ -665,11 +727,11 @@ export class GPUCrash {
       const enc = d.createCommandEncoder();
       const frames = [];
       for (let i = 0; i < count; i++) {
-        const pass = enc.beginComputePass();
+        const pass = enc.beginComputePass(probe?.pass);
         const dispatch = (entry, flip = true, n = this.n) => {
           if (!n) return;
           pass.setPipeline(this.conn.pipes[entry]);
-          // The serial dummy projection writes the current buffer in place.
+          // The layered dummy projection writes the current buffer in place.
           const binding = entry === "projectDummy" ? 1 - this.index : this.index;
           pass.setBindGroup(0, this.groups[binding]);
           pass.dispatchWorkgroups(Math.ceil(n / 64));
@@ -698,13 +760,28 @@ export class GPUCrash {
         }
         pass.end();
         const offset = i * frameBytes;
-        enc.copyBufferToBuffer(this.b[this.index], 0, this.staging, offset, this.bytes);
-        enc.copyBufferToBuffer(this.es, 0, this.staging, offset + this.bytes, this.edgeBytes);
+        if (!probe?.resident) this.copyFrame(enc, offset);
         this.ticks += ticks;
         frames.push({ ticks: this.ticks, dispatches: this.dispatches });
       }
       d.queue.submit([enc.finish()]);
+      if (probe) {
+        await probe.submitted();
+        if (probe.resident) {
+          if (!probe.final) {
+            pending = false;
+            const error = await d.popErrorScope();
+            if (error) throw Error(error.message);
+            return [];
+          }
+          // Snapshot once outside the resident timing window.
+          const snapshot = d.createCommandEncoder();
+          this.copyFrame(snapshot, 0);
+          d.queue.submit([snapshot.finish()]);
+        }
+      }
       await this.staging.mapAsync(GPUMapMode.READ, 0, size);
+      if (probe) probe.mapped = performance.now();
       let copy;
       try {
         copy = this.staging.getMappedRange(0, size).slice(0);
@@ -714,6 +791,7 @@ export class GPUCrash {
       pending = false;
       const err = await d.popErrorScope();
       if (err) throw Error(err.message);
+      if (probe?.final) probe.bytes = new Uint8Array(copy);
       return frames.map((stats, index) => {
         const offset = index * frameBytes;
         const f = new Float32Array(copy, offset, frameBytes / 4),

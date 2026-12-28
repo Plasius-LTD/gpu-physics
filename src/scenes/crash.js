@@ -256,7 +256,11 @@ export function makeScene(speed = 10, belt = false, { mountScale = 1, materialSc
       fragments.push(id);
       ids.push(id);
     }
-    const cohesion = (p < 2 ? 0.1 : p < 4 ? 0.16 : 0.32) * materialScale;
+    // Lower service cover uses the side-panel material with lighter clips.
+    // The opposite panel remains brittle. All bonds use the same load law.
+    const serviceCover = p === 0;
+    const clip = (serviceCover ? 0.06 : 0.11) * mountScale;
+    const cohesion = (serviceCover ? 0.32 : p < 2 ? 0.1 : p < 4 ? 0.16 : 0.32) * materialScale;
     bond(ids[0], ids[1], 0.98, 3, cohesion);
     bond(ids[1], ids[2], 0.98, 3, cohesion);
     // A second internal link is omitted deliberately: material cracks can
@@ -269,7 +273,7 @@ export function makeScene(speed = 10, belt = false, { mountScale = 1, materialSc
           d: Math.hypot(...particles[c.id].p.map((p, k) => p - particles[id].p[k])),
         }))
         .sort((a, b) => a.d - b.d);
-      bond(id, near[0].j, 0.96, 1, 0.11 * mountScale);
+      bond(id, near[0].j, 0.96, 1, clip);
     }
     panels.push(ids);
     if (p < 4)

@@ -212,3 +212,57 @@ export function verifyPhysicsScenes(options?: {
   onFrame?: (frame: CrashState, scene: CrashScene) => void;
   onProgress?: (sample: CrashMetrics & Snapshot) => void;
 }): Promise<PhysicsReport>;
+
+export interface BenchmarkProgress {
+  mode: "resident" | "readback";
+  frame: number;
+  ticks: number;
+}
+export interface BenchmarkSample {
+  frame: number;
+  ticks: number;
+  /** Change in recorded hit counters, attributed from the matching readback run. */
+  contacts: number;
+  encodeSubmitMs: number;
+  queueMs: number;
+  mapMs: number;
+  decodeAuditMs: number;
+  totalMs: number;
+  perTickMs: number;
+  gpuMs: number | null;
+}
+export interface BenchmarkDistribution {
+  median: number;
+  p95: number;
+  p99: number;
+  max: number;
+}
+export interface BenchmarkMode {
+  samples: BenchmarkSample[];
+  summary: Record<
+    "encodeSubmitMs" | "queueMs" | "mapMs" | "decodeAuditMs" | "totalMs" | "perTickMs",
+    BenchmarkDistribution
+  > & { gpuMs: BenchmarkDistribution | null };
+  worst: BenchmarkSample;
+  worstContact: BenchmarkSample | null;
+  peakContacts: BenchmarkSample;
+  withinBudget: boolean;
+}
+export interface SceneBenchmark {
+  id: SceneId;
+  adapter: AdapterDetails;
+  /** False means software rendering was not identified. Hardware is unverified. */
+  software: boolean;
+  timestampQuery: boolean;
+  stateMatch: boolean;
+  frames: 240;
+  warmupFrames: 10;
+  ticksPerFrame: 2;
+  budgetMs: 5;
+  resident: BenchmarkMode;
+  readback: BenchmarkMode;
+}
+export function benchmarkPhysicsScene(
+  id: SceneId,
+  options?: { onProgress?: (progress: BenchmarkProgress) => void },
+): Promise<SceneBenchmark>;

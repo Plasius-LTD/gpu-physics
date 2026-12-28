@@ -300,3 +300,17 @@ npm 11.6.2 client. It is token-free and proceeds only while the prepared SHA
 is the exact `main` head after successful push-triggered CI. Do not dispatch CD
 until the npm trusted-publisher binding is verified.
 <!-- END PLASIUS RELEASE INTEGRITY -->
+
+For a device-specific 60 Hz frame budget, call
+`await benchmarkPhysicsScene("crash")` from the scenes entry. Choose
+`"closed"` for the chamber. Each mode warms up separately, then times
+240 two-tick frames from a fresh scene. Resident mode retains state on
+the device and checks a final snapshot outside the measured interval.
+Readback mode waits for completion and includes mapping and diagnostics.
+Both require identical final GPU bytes. Timestamp queries are optional.
+Queue wait includes GPU work, so do not add them. A strict pass requires
+every frame under 5 ms. Averages per tick divide frame cost by two.
+
+The default C5 fixture uses a reinforced lower service cover with breakaway
+clips opposite a brittle panel. Both can still fail under load. The intact
+release, brittle fracture and eight-child checks remain mandatory.
