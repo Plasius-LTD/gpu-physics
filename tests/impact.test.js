@@ -317,3 +317,41 @@ test("cabin diagnostics name the first exact physical difference, including sign
  b[4]=.5;
  assert.equal(firstCabinDelta(a,b,1,1).region,"cell");
 });
+
+test("diagonal child envelope can touch despite the unsplit parent's gap",async()=>{
+ const {subdivisionControl}=await import("../src/scenes/fragment-audit.js");
+ const result=subdivisionControl();
+ assert.ok(Math.abs(result.parentGap-.015)<1e-12);
+ assert.ok(Math.abs(result.childDepth-(.0575*(Math.sqrt(3)+2)-.1875))<1e-12);
+ assert.equal(result.axialDepth,0);
+});
+
+test("child witnesses retain pre/post geometry, ties and independent atomic depth",async()=>{
+ const {childWitness,observeFragments}=await import("../src/scenes/fragment-audit.js");
+ const cells=[0,1,2,3].map((id)=>({id,p:[id===1?0:id===0?.1875:.0575,0,0],r:id===1?.115:.0575}));
+ const mesh={cells,wall:.245,rig:{cabin:{first:2,parent:1,start:4}},fragments:{peak:0,records:[]}};
+ const a=new Float32Array(128),b=a.slice();
+ a[96]=0;
+ b[96]=-.035;
+ const w=childWitness(mesh,a,b,4,2,.115);
+ assert.equal(w.age,2);
+ assert.equal(w.pairs.length,1);
+ assert.equal(w.pairs[0].kind,"siblings");
+ assert.ok(w.pairs[0].post.depth<w.pairs[0].pre.depth);
+ assert.throws(()=>childWitness(mesh,a,b,4,2,.1),/Unmatched GPU/);
+ const input=new Float32Array(32*130);
+ input.set(a,31*130);input[32*130-1]=Math.fround(.115);
+ observeFragments(mesh,input,b,{releaseSubstep:32,ticks:2,childDepth:Math.fround(.115)});
+ assert.equal(mesh.fragments.birth.age,0);
+ assert.equal(mesh.fragments.records[0].substep,32);
+});
+
+test("symmetric child contacts retain both indices and positive prior clearance",async()=>{
+ const {childWitness}=await import("../src/scenes/fragment-audit.js");
+ const cells=[.2,-.2,0,.1,-.1].map((x,id)=>({id,p:[x,0,0],r:id===2?.115:.0575}));
+ const mesh={cells,wall:1,rig:{cabin:{first:3,parent:2,start:5}}};
+ const data=new Float32Array(160);
+ const event=childWitness(mesh,data,data,1,1,.015);
+ assert.deepEqual(event.pairs.map(p=>p.indices),[[0,3],[1,4]]);
+ assert.ok(event.pairs.every(p=>p.parentGapAtBirth>0&&p.axis==="x"&&p.kind==="vehicle-child"));
+});

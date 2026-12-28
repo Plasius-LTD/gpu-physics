@@ -555,3 +555,13 @@ test("scaled cabins use distinct bindings in one pass and retain the final audit
  await assert.rejects(benchmarkC5Cabin({mode:"flight",replicas:4}),/Invalid cabin scale/);
  await assert.rejects(benchmarkC5Cabin({mode:"fused",replicas:16}),/Invalid cabin scale/);
 });
+
+test("fragment observation rejects unsupported schedules and no-op dispatch",async t=>{
+ const {diagnoseC5Fragments}=await import("../src/scenes.js");
+ const {device,buffers}=noOpDevice(t);
+ device.queue.onSubmittedWorkDone=async()=>{};
+ device.createComputePipelineAsync=async({compute})=>({name:compute.entryPoint,getBindGroupLayout(){}});
+ await assert.rejects(diagnoseC5Fragments({mode:"partitioned"}),/Invalid fragment schedule/);
+ await assert.rejects(diagnoseC5Fragments(),/clock/);
+ assert.ok(buffers.length&&buffers.every(b=>b.destroyed));
+});

@@ -1,3 +1,4 @@
+import { observeFragments, subdivisionControl } from "./fragment-audit.js";
 import { firstCabinDelta, recordCabin } from "./cabin-replay.js";
 // Opt-in C5 structural impact fixture. Positions are displacements from a
 // translating rest frame. Every nonzero local motion stays refined.
@@ -601,8 +602,9 @@ function engine(device, pipe, mesh, copies, loaded, reference, work, trace) {
     const size = impactWords(mesh, copies) * 4;
     const replicas = mesh.replicas ?? 1;
     const originalN = mesh.balls && !mesh.journal;
+    const snapshotSize = mesh.fragments ? mesh.cells.length * 128 + 8 : 0;
     const staging = buffer(
-      size * replicas + (originalN ? 32 * 256 : 0),
+      size * replicas + snapshotSize * 32 + (originalN ? 32 * 256 : 0),
       COPY_DST | MAP_READ,
     );
     const params = new Uint32Array([
@@ -793,6 +795,27 @@ function engine(device, pipe, mesh, copies, loaded, reference, work, trace) {
                   else pass.dispatchWorkgroupsIndirect(island.commands, 24);
                 }
               }
+              if (mesh.fragments) {
+                // Split diagnostic passes only. The unmodified P exchange
+                // has already materialized the split but has not advanced.
+                pass.end();
+                const offset = size + snapshotSize * i;
+                encoder.copyBufferToBuffer(
+                  read[0],
+                  0,
+                  staging,
+                  offset,
+                  snapshotSize - 8,
+                );
+                encoder.copyBufferToBuffer(
+                  read[4],
+                  98 * 8,
+                  staging,
+                  offset + snapshotSize - 8,
+                  8,
+                );
+                pass = encoder.beginComputePass();
+              }
               if (mesh.fused) continue;
               stage("advance", Math.ceil(mesh.cells.length / 64));
               pass.setPipeline(pipe[2]);
@@ -868,6 +891,11 @@ function engine(device, pipe, mesh, copies, loaded, reference, work, trace) {
             }
           }
         }
+        let snapshots;
+        if (mesh.fragments) {
+          snapshots = new Float32Array(bytes.buffer, size);
+          bytes = bytes.slice(0, size);
+        }
         if (probe.final) probe.bytes = bytes;
         probe.observe?.(bytes, mesh);
         const row = auditImpact(
@@ -879,6 +907,13 @@ function engine(device, pipe, mesh, copies, loaded, reference, work, trace) {
           reference,
           mesh.journal && !probe.resident ? ledger : undefined,
         );
+        if (snapshots)
+          observeFragments(
+            mesh,
+            snapshots,
+            new Float32Array(bytes.buffer),
+            row,
+          );
         if (!probe.resident) {
           series.push(row);
           if (probe.final && ticks === 480) trace.push(...series);
@@ -990,6 +1025,7 @@ async function runImpact(
         mesh.partitioned ||
         coupled.mode === "fused" ||
         coupled.mode === "fused-wall";
+      mesh.fragments = recording?.fragments;
       mesh.replicas = coupled.replicas ?? 1;
       mesh.rig.cabin.mode = coupled.mode;
       mesh.sparse = mesh.rig.cabin.sparse = [
@@ -1317,5 +1353,36 @@ export async function diagnoseC5Cabin({
       compared === 240 &&
       runs.every((r) => r.passed) &&
       runs[0].stateSha256 === runs[1].stateSha256,
+  };
+}
+
+// Deliberately separate from resident timing. Never change the solver
+// to collect a witness or make an aborted audit into a successful result.
+export async function diagnoseC5Fragments({
+  mode = "baseline",
+  reference = false,
+} = {}) {
+  if (mode !== "baseline" && mode !== "wall")
+    throw new RangeError("Invalid fragment schedule");
+  const fragments = { peak: 0, records: [], birth: null };
+  const capture = await runImpact(
+    { reference },
+    false,
+    false,
+    true,
+    cabinOptions(true, mode),
+    { profile: false, fragments },
+  );
+  if (!fragments.birth || !fragments.records.length)
+    throw Error("Missing subdivision evidence");
+  return {
+    ...fragments,
+    mode,
+    reference,
+    control: subdivisionControl(),
+    adapter: capture.adapter,
+    software: capture.software,
+    stateSha256: capture.stateSha256,
+    trace: capture.frames.slice(1).map((f) => f.row),
   };
 }

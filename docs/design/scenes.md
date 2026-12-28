@@ -765,3 +765,34 @@ two spheres per cabin. `trace`, `work`, hit counts and digest represent
 one verified replica. Compare each digest with the single-cabin result.
 Use timing for the entire batch without dividing by replica count to
 claim latency. Timed readback includes the extra replica comparison.
+
+### Fragment contact witness
+
+Restrict this diagnostic to the separate exchange and advance passes
+in P and wall. After exchange, copy the frozen cell records and the GPU
+child-depth ledger at every substep. The next pre-advance snapshot
+contains the previous post-advance positions, since exchange changes
+only impulses after the sole parent retires. At frame boundaries use the
+ordinary post-advance readback. Report the birth substep and each new
+GPU depth record. Require an independently reconstructed geometric peak
+within one micrometre of that ledger entry. Retain all pair identities
+within one micrometre of the peak. This matching precision is not a
+change to any physical rejection threshold.
+
+Indices are mesh slots and IDs refer to scene particles. Normals point
+from the first to the second centre. Axis is the dominant absolute
+component. Depth, signed separation and ordered floor and wall gaps are
+metres. Negative separation indicates penetration. Age is measured in
+1/1920 s increments after subdivision. Post depth includes all simultaneous
+contacts and structural forces over that substep. It is not a per-pair
+impulse estimate. The geometry check reconstructs the fixed sphere
+proxies from actual GPU displacements and never advances the simulation.
+
+The independent diagonal control uses a 115 mm parent, half-radius
+children with centres offset by 57.5 mm on each axis, and a 57.5 mm
+probe at 187.5 mm along the diagonal. The old gap is 15 mm, whereas the
+new radial extent is 157.093 mm and penetration is 27.093 mm. Axial
+extent stays at 115 mm. A measured birth overlap with positive parent
+clearance merits a separate proxy-shape investigation. A later peak with
+zero support clearance instead tests constrained resolution. Never shrink
+children or suppress real contact to make those observations disappear.

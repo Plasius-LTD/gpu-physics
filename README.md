@@ -420,3 +420,9 @@ The schedule selector in the browser harness also exposes R fused and
 the separate fused-wall physical law. Timing is for the entire batch.
 Compare `batch` totals and per-cabin `work`, and see the
 [experiment protocol](docs/design/scenes.md#s--partitioned-exchange-and-batch-scaling).
+
+For subdivision diagnostics, call `diagnoseC5Fragments()` on P and
+`diagnoseC5Fragments({mode:"wall"})` separately. Match each digest and
+trace against the corresponding uninstrumented recording. Inspect
+`birth` and `records.at(-1)` for the first and deepest child contacts.
+Do not use the extra readback passes for performance measurements.

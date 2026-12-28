@@ -8,6 +8,8 @@
 
 ## [Unreleased]
 
+- Trace child overlap at subdivision and later compression without altering solver kernels (#48).
+
 - Add a partitioned C5 exchange experiment, isolated fused wall control and full-cabin batch benchmark (#48).
 
 - Restore the verified cabin baseline, isolate experimental scheduling and report the first GPU state difference (#48).

@@ -476,3 +476,20 @@ export interface CabinComparison {
 }
 /** A failed audit is returned as passed:false and always prevents exact qualification. */
 export function diagnoseC5Cabin(options?:{split?:boolean;left?:CabinMode;right?:CabinMode;leftReference?:boolean;rightReference?:boolean}):Promise<CabinComparison>;
+
+export interface C5FragmentGeometry {
+ depth:number;gap:number;normal:Vec3;
+ support:{floorGap:number;wallGap:number}[];
+}
+export interface C5FragmentWitness {
+ substep:number;age:number;measured:number;
+ pairs:{indices:number[];ids:number[];kind:"siblings"|"vehicle-child";axis:string;
+   pre:C5FragmentGeometry;post:C5FragmentGeometry;parentGapAtBirth:number|null}[];
+}
+/** Diagnostic readback only. Depths and signed clearances are metres. */
+export function diagnoseC5Fragments(options?:{mode?:"baseline"|"wall";reference?:boolean}):Promise<{
+ peak:number;records:C5FragmentWitness[];birth:C5FragmentWitness;
+ mode:"baseline"|"wall";reference:boolean;adapter:AdapterDetails;software:boolean;
+ stateSha256:string;trace:C5CabinFrame[];
+ control:{parentGap:number;childDepth:number;axialDepth:number;diagonalExtent:number};
+}>;
