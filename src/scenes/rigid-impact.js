@@ -235,36 +235,13 @@ export function auditRigid(data, momentum, witness, miss, ticks, ledger) {
       }
     }
     for (let k = 0; k < 3; k++) {
-      const omega = b[8 + k],
-        actual = inertia * omega;
-      const stored = b[24 + k] + (k === 0 ? b[30] : k === 2 ? b[31] : 0);
-      const independent = ledger?.sum[index * 3 + k] ?? null;
-      const residual = Math.max(
-        Math.abs(actual - stored),
-        independent === null
-          ? 0
-          : Math.max(
-              Math.abs(actual - independent),
-              Math.abs(stored - independent),
-            ),
+      const residual = checkTorque(
+        b,
+        name,
+        ticks,
+        k,
+        ledger?.sum[index * 3 + k] ?? null,
       );
-      if (residual > 1e-3)
-        throw Error(
-          "Ground torque imbalance " +
-            JSON.stringify({
-              body: name,
-              ticks,
-              axis: k,
-              inertia,
-              omega,
-              actual,
-              stored,
-              independent,
-              residual,
-              frictionEvents: b[19],
-              absoluteTangent: b[27],
-            }),
-        );
       worst = Math.max(worst, residual);
       momentum[k] += m * b[4 + k] - b[16 + k];
       energy += 0.5 * (m * b[4 + k] ** 2 + inertia * b[8 + k] ** 2);
@@ -305,4 +282,86 @@ export function auditRigid(data, momentum, witness, miss, ticks, ledger) {
   if (witness !== 0 || data[21] !== data[53])
     throw Error("Nonreciprocal rigid transfer");
   return { energy, fields };
+}
+
+// A single floor contact. Reconstruct the angular impulse from linear
+// velocity alone, independently of stored torque and the friction journal.
+export function auditFloor(b, initial, tangent) {
+  const m = b[7],
+    r = b[3],
+    vx = b[4],
+    omega = b[10];
+  const impulse = m * (vx - initial),
+    cap = (0.38 * m * 9.81) / 1920;
+  const uncapped = (m * Math.abs(initial)) / 3.5 <= cap;
+  const expected =
+    -Math.sign(initial) * Math.min(cap, (m * Math.abs(initial)) / 3.5);
+  const slip = vx + r * omega;
+  const residual = 0.4 * m * r * r * omega - r * impulse;
+  const result = {
+    initial,
+    vx,
+    omega,
+    uncapped,
+    impulse,
+    tangent,
+    cap,
+    slip,
+    residual,
+  };
+  if (
+    !b.every(Number.isFinite) ||
+    !Number.isFinite(tangent) ||
+    m !== 35 ||
+    r !== Math.fround(0.42) ||
+    Math.abs(impulse - expected) > 5e-6 ||
+    Math.abs(tangent - impulse) > 5e-6 ||
+    Math.abs(residual) > 5e-6 ||
+    b[8] !== 0 ||
+    b[9] !== 0 ||
+    b[6] !== 0 ||
+    b[5] !== 0 ||
+    (uncapped
+      ? Math.abs(vx - (5 * initial) / 7) > 1e-7 ||
+        Math.abs(omega + (5 * initial) / (7 * r)) > 1e-7
+      : !(slip * initial > 0 && Math.abs(slip) < Math.abs(initial)))
+  )
+    throw Error("Invalid floor impulse " + JSON.stringify(result));
+  return result;
+}
+
+export function checkTorque(b, name, ticks, k, independent) {
+  const inertia = 0.4 * b[7] * b[3] * b[3];
+  const omega = b[8 + k],
+    actual = inertia * omega;
+  const stored = b[24 + k] + (k === 0 ? b[30] : k === 2 ? b[31] : 0);
+
+  const residual = Math.max(
+    Math.abs(actual - stored),
+    independent === null
+      ? 0
+      : Math.max(
+          Math.abs(actual - independent),
+          Math.abs(stored - independent),
+        ),
+  );
+  if (residual > 1e-3)
+    throw Error(
+      "Ground torque imbalance " +
+        JSON.stringify({
+          body: name,
+          ticks,
+          substep: ticks * 16,
+          axis: k,
+          inertia,
+          omega,
+          actual,
+          stored,
+          independent,
+          residual,
+          frictionEvents: b[19],
+          absoluteTangent: b[27],
+        }),
+    );
+  return residual;
 }

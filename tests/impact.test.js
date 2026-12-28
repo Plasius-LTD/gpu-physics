@@ -190,3 +190,16 @@ test("seat rig checks the rest angle, excessive neck bending and false work befo
   data[mesh.rig.head * 32 + 4] = 1e-5;
   assert.throws(check, /Unforced seat motion/);
 });
+
+test("floor oracle rejects wrong direction and excessive friction", async () => {
+  const { auditFloor } = await import("../src/scenes/rigid-impact.js");
+  const b = new Float32Array(32);
+  b[7] = 35;
+  b[3] = 0.42;
+  b[4] = (0.002 * 5) / 7;
+  b[10] = b[4] / b[3];
+  assert.throws(() => auditFloor(b, 0.002, -0.02), /floor impulse/);
+  b[10] *= -1;
+  assert.ok(auditFloor(b, 0.002, -0.02).uncapped);
+  assert.throws(() => auditFloor(b, 1, -35), /floor impulse/);
+});

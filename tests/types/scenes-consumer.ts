@@ -6,6 +6,7 @@ import {
   benchmarkC5Impact,
   benchmarkC5RigidImpact,
   diagnoseC5GroundTorque,
+  verifyRollingFloor,
   verifyPhysicsScenes,
   STEP,
   type Vec3,
@@ -32,6 +33,7 @@ async function review() {
   console.log((await benchmarkC5Impact({copies: 2, loadedFraction: .5})).trace[0].momentumError);
   console.log((await benchmarkC5RigidImpact({miss:false})).trace[0].secondarySpinPeak);
   console.log((await diagnoseC5GroundTorque()).trace[0].primaryTorqueError);
+  console.log((await verifyRollingFloor())[0].slip);
   console.log((await benchmarkC5RigidImpact({articulated:true})).trace[0].neckDegrees);
   const scaled = await benchmarkVoxelIslands({cells: 256, loadedFraction: 0.25});
   console.log(scaled.work.refinedCellTicks);

@@ -121,6 +121,8 @@ import {
   rigidShader,
   floorShader,
   auditRigid,
+  auditFloor,
+  checkTorque,
 } from "./rigid-impact.js";
 const shader = (rigid, legacy, articulated) => /* wgsl */ `
 struct State {
@@ -526,7 +528,11 @@ function engine(device, pipe, mesh, copies, loaded, reference, work, trace) {
     const pose = buffer(copies * 16, STORAGE | COPY_SRC);
     const jobs = buffer(copies * 4, STORAGE);
     const commands = buffer(mesh.balls ? 36 : 24, STORAGE | INDIRECT);
-    const staging = buffer(size, COPY_DST | MAP_READ);
+    const originalN = mesh.balls && !mesh.journal;
+    const staging = buffer(
+      size + (originalN ? 32 * 256 : 0),
+      COPY_DST | MAP_READ,
+    );
     const params = new Uint32Array([
       mesh.cells.length,
       mesh.edges,
@@ -606,7 +612,7 @@ function engine(device, pipe, mesh, copies, loaded, reference, work, trace) {
         if (count !== 1 || stride !== 2)
           throw Error("Expected a two-tick frame");
         const encoder = device.createCommandEncoder();
-        const pass = encoder.beginComputePass(probe.pass);
+        let pass = encoder.beginComputePass(probe.pass);
         pass.setPipeline(pipe[0]);
         pass.setBindGroup(0, groups[0]);
         pass.dispatchWorkgroups(1);
@@ -625,6 +631,18 @@ function engine(device, pipe, mesh, copies, loaded, reference, work, trace) {
             pass.setPipeline(pipe[2]);
             pass.setBindGroup(0, groups[2]);
             pass.dispatchWorkgroupsIndirect(commands, 12);
+            // Diagnostic only. Retain every N substep without changing its WGSL.
+            if (originalN) {
+              pass.end();
+              encoder.copyBufferToBuffer(
+                read[3],
+                0,
+                staging,
+                size + i * 256,
+                256,
+              );
+              pass = encoder.beginComputePass();
+            }
           }
         }
         pass.end();
@@ -645,6 +663,33 @@ function engine(device, pipe, mesh, copies, loaded, reference, work, trace) {
           bytes = new Uint8Array(staging.getMappedRange().slice(0));
         } finally {
           staging.unmap();
+        }
+        if (originalN) {
+          const snapshots = new Float32Array(bytes.buffer, size);
+          bytes = bytes.slice(0, size);
+          if (
+            new Float32Array(bytes.buffer)[bytes.byteLength / 4 - 68] ===
+            ticks * 16
+          ) {
+            for (let i = 0; i < 32; i++) {
+              const bodies = snapshots.subarray(i * 64, i * 64 + 64);
+              const substep = (ticks - 2) * 16 + i + 1;
+              if (!bodies.every(Number.isFinite))
+                throw Error("Nonfinite N state at substep " + substep);
+              // Only balance is checked within a frame. Full audit follows.
+              for (let j = 0; j < 2; j++) {
+                const ball = bodies.subarray(j * 32, j * 32 + 32);
+                for (let axis = 0; axis < 3; axis++)
+                  checkTorque(
+                    ball,
+                    j ? "secondary" : "primary",
+                    substep / 16,
+                    axis,
+                    null,
+                  );
+              }
+            }
+          }
         }
         if (probe.final) probe.bytes = bytes;
         const row = auditImpact(
@@ -822,5 +867,74 @@ async function runImpact(
     };
   } finally {
     conn.device.destroy();
+  }
+}
+
+// Reuse the production roll function without shell, pair or wall contact.
+export async function verifyRollingFloor() {
+  const { device } = await requestSceneDevice(false);
+  const buffers = [];
+  try {
+    const module = device.createShaderModule({
+      code:
+        shader(true, false) +
+        `
+ @compute @workgroup_size(4) fn floorOnly(@builtin(local_invocation_index) i:u32){
+   balls[i]=roll(balls[i],vec4f(0),vec4f(0),0.,i);
+ }`,
+    });
+    const pipeline = await device.createComputePipelineAsync({
+      layout: "auto",
+      compute: { module, entryPoint: "floorOnly" },
+    });
+    const { STORAGE, COPY_SRC, COPY_DST, UNIFORM, MAP_READ } = GPUBufferUsage;
+    const create = (size, usage, data) => {
+      const b = device.createBuffer({ size, usage });
+      buffers.push(b);
+      if (data) device.queue.writeBuffer(b, 0, data);
+      return b;
+    };
+    const speeds = [0.002, -0.002, 1, -1];
+    const data = new Float32Array(128);
+    speeds.forEach((v, i) =>
+      data.set([0, 0.42, 0, 0.42, v, 0, 0, 35, 0, 0, 0, 0, 0, 0, 0, 1], i * 32),
+    );
+    const params = new Float32Array(12);
+    params[4] = 3.5;
+    params[6] = 1 / 1920;
+    const bindings = [
+      create(48, UNIFORM | COPY_DST, params),
+      create(512, STORAGE | COPY_DST | COPY_SRC, data),
+      create(32, STORAGE | COPY_SRC),
+    ];
+    const read = create(544, MAP_READ | COPY_DST);
+    const group = device.createBindGroup({
+      layout: pipeline.getBindGroupLayout(0),
+      entries: [5, 9, 11].map((binding, i) => ({
+        binding,
+        resource: { buffer: bindings[i] },
+      })),
+    });
+    const enc = device.createCommandEncoder(),
+      pass = enc.beginComputePass();
+    pass.setPipeline(pipeline);
+    pass.setBindGroup(0, group);
+    pass.dispatchWorkgroups(1);
+    pass.end();
+    enc.copyBufferToBuffer(bindings[1], 0, read, 0, 512);
+    enc.copyBufferToBuffer(bindings[2], 0, read, 512, 32);
+    device.queue.submit([enc.finish()]);
+    await read.mapAsync(GPUMapMode.READ);
+    try {
+      const out = new Float32Array(read.getMappedRange());
+      return speeds.map((v, i) =>
+        auditFloor(out.subarray(i * 32, i * 32 + 32), v, out[128 + i * 2]),
+      );
+    } finally {
+      read.unmap();
+    }
+  } finally {
+    for (const b of buffers) b.destroy();
+    device.destroy();
   }
 }

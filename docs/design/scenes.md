@@ -510,3 +510,12 @@ torso strain reaching 4%, or a head that never slows from 10 m/s.
 These are two-tick samples, not guaranteed continuous limits. No anatomical
 or injury inference follows. Mechanical braces replace belt slack, and
 limbs, internal occupant contact and splitting remain outside this test.
+
+#### Independent floor control
+
+From rest in rotation, apply one actual rough-floor step at ±0.002 and
+±1 m/s. Reconstruct Jx = m(vx − V) and require Iωz = rJx. Check zero
+off-axis response, 5V/7 and −5V/(7r) in rolling contact, or the Coulomb
+cap and the sign and reduction of slip when sliding. The diagnostic N
+replay also copies both bodies at every substep, splitting compute passes
+for observation. Never use these diagnostic passes for timing.

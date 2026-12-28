@@ -402,3 +402,8 @@ export function diagnoseC5GroundTorque(options?:{reference?:boolean}): Promise<{
   reference:boolean;
   trace:C5RigidSample[];
 }>;
+
+export function verifyRollingFloor():Promise<Array<{
+ initial:number;vx:number;omega:number;uncapped:boolean;impulse:number;
+ tangent:number;cap:number;slip:number;residual:number;
+}>>;

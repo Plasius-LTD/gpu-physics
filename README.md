@@ -382,3 +382,7 @@ torso and a sprung neck. The seat rig returns neck angle, head velocity
 and torso strain at every displayed frame. The seat and shoulder braces
 transmit reaction forces back to the shell. This is a mechanical fixture
 with no injury calibration or occupant-to-cabin collision model.
+
+`verifyRollingFloor()` checks one ground step for positive and negative
+motion, both below and above the Coulomb cap. `diagnoseC5GroundTorque()`
+also retains N's individual substeps to identify the first violation.

@@ -456,3 +456,11 @@ test("the N diagnostic preserves the exact failed shader and audits the first fr
  assert.equal(calls.groups.length,97);
  assert.equal(digest,"bc1118a0c7d3d6c47b5597d6ebb05f6ed48aa5612ce21b5db13e42db13a674a4");
 });
+
+test("floor controls reject a suppressed GPU and release their storage",async t=>{
+ const {verifyRollingFloor}=await import("../src/scenes.js");
+ const {device,buffers}=noOpDevice(t);
+ device.createComputePipelineAsync=async({compute})=>({name:compute.entryPoint,getBindGroupLayout(){}});
+ await assert.rejects(verifyRollingFloor(),/floor impulse/);
+ assert.ok(buffers.length&&buffers.every(b=>b.destroyed));
+});

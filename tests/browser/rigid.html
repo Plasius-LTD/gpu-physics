@@ -36,7 +36,7 @@ el("diagnostic").onclick=async()=>{
  const ids=[...buttons,"diagnostic"];
  for(const id of ids)el(id).disabled=true;
  el("status").textContent="Replaying N…";
- try{await window.api.diagnoseC5GroundTorque();el("status").textContent="N passed the torque bound on this adapter";}
+ try{await window.api.verifyRollingFloor();await window.api.diagnoseC5GroundTorque();el("status").textContent="N passed the torque bound on this adapter";}
  catch(error){el("status").textContent=String(error);}
  finally{for(const id of ids)el(id).disabled=false;}
 };
