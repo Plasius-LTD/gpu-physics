@@ -12,7 +12,7 @@
 <input id="seek" type="range" min="0" max="240" value="0" aria-label="Recorded frame">
 <button id="play">Play</button><button id="impact">Impact</button><button id="strike" hidden>First debris hit</button>
 <select id="speed" aria-label="Playback speed"><option value=".125">⅛ speed</option><option value=".25" selected>¼ speed</option><option value=".5">½ speed</option><option value="1">Real time</option></select>
-<select id="view" aria-label="View"><option value="cut">Cutaway</option><option value="all">Exterior</option><option value="top">Top view</option><option value="wide">Wide</option><option value="strike" id="track" hidden>Follow secondary</option></select>
+<select id="view" aria-label="View"><option value="cut">Cutaway</option><option value="all">Exterior</option><option value="top">Top view</option><option value="wide">Wide</option><option value="strike" id="track" hidden>Follow secondary · translucent</option></select>
 <output id="time">0.000 s</output>
 </nav>
 <aside><div>Children<strong id="kids">—</strong></div><div>Child peak<strong id="depth">—</strong></div><div>Capsule hits<strong id="hits">—</strong></div><div>Wheel contacts<strong id="wheels">—</strong></div></aside>
@@ -156,6 +156,7 @@ function draw() {
       g.closePath();
       g.fillStyle=color;g.strokeStyle="#ffd7c9";g.lineWidth=.65;g.stroke();
     } else g.arc(x, y, R, 0, Math.PI * 2);
+    if (follow && kind === "sphere") { g.strokeStyle="#51e4b7"; g.lineWidth=1.5; g.stroke(); g.globalAlpha=.42; }
     g.fill();
     g.globalAlpha = 1;
     const k = data.rotating.indexOf(i);
