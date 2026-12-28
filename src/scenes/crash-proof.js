@@ -371,6 +371,25 @@ export async function proof(conn, { full = true, onProgress = () => {}, onFrame 
     toughActiveChildren: tough.bodies.slice(2).filter((b) => b.group === 3).length,
   });
 
+  // Opposite sides of an eight-slot block boundary, with a dormant gap.
+  // A 48 m/s sphere travels 0.4 m in one tick and ends inside the face.
+  // This tests a discrete contact, without relying on swept collision.
+  const acrossBlock = async (height, skipContacts = false) => mini([
+    body([0, 1, 0], [0, 0, 0], .25, 1, 1, .1, 1),
+    ...Array.from({length: 7}, () => body([0, 1, 0], [0, 0, 0], .1, 1, 0)),
+    body([-.8, height, 0], [48, 0, 0], .25, 1, 3),
+  ], [], {skipContacts});
+  const impact = await acrossBlock(1);
+  const skipped = await acrossBlock(1, true);
+  const miss = await acrossBlock(1.501);
+  const boundaryControl = {
+    impactVelocity: impact.bodies[0].v[0],
+    skippedVelocity: skipped.bodies[0].v[0],
+    missVelocity: miss.bodies[0].v[0],
+  };
+  check(boundaryControl.impactVelocity > 1 && impact.bodies[8].v[0] < 47 &&
+    near(boundaryControl.skippedVelocity, 0) && near(boundaryControl.missVelocity, 0),
+    "High-speed cross-block contact or clearance failed " + JSON.stringify(boundaryControl));
   const samples = [];
   if (full) {
     const scene = makeScene();
@@ -395,7 +414,7 @@ export async function proof(conn, { full = true, onProgress = () => {}, onFrame 
       engine.destroy();
     }
   }
-  return { adapter: conn.details, pass: tests.every((t) => t.pass), tests, samples };
+  return { adapter: conn.details, pass: tests.every((t) => t.pass), tests, samples, boundaryControl };
 }
 
 // Acceptance follows the sampled C5 verification harness. An intact panel

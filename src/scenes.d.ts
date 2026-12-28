@@ -188,6 +188,11 @@ export interface PhysicsSession<I extends SceneId> {
   readonly initial: I extends "crash" ? CrashState : ChamberState;
   /** Advance 1–120 fixed ticks. Await before issuing more work. */
   step(ticks?: number): Promise<I extends "crash" ? CrashState : ChamberState>;
+  /** Capture 1–12 frames in one submission. Positive integer stride defaults to one tick. Total at most 120 ticks. */
+  capture(
+    count: number,
+    stride?: number,
+  ): Promise<(I extends "crash" ? CrashState : ChamberState)[]>;
   dispose(): void;
 }
 export function openPhysicsScene<I extends SceneId>(
@@ -195,6 +200,7 @@ export function openPhysicsScene<I extends SceneId>(
   options?: I extends "crash" ? CrashOptions : { seed?: number },
 ): Promise<PhysicsSession<I>>;
 export interface PhysicsReport {
+  boundaryControl: { impactVelocity: number; skippedVelocity: number; missVelocity: number };
   pass: boolean;
   adapter: AdapterDetails;
   chamberAdapter: AdapterDetails;

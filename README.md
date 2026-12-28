@@ -40,6 +40,14 @@ is optional. Each session owns its device. Await one batch of 1–120 ticks at
 a time, each tick lasting 1/120 s. Missing WebGPU, invalid readback or a batch
 that fails to advance rejects. Reopen after a device or execution failure.
 
+For playback use `await session.capture(5, 1)` to get five successive states
+with one submission and one map. Each state has the same format as `step()`.
+The first argument is the number of frames (1–12), the second the fixed
+ticks per frame (default 1), with at most 120 ticks total. For example,
+`capture(6, 2)` returns every second tick over 12 ticks. Await completion
+before another batch. Buffer frames for smooth viewing. Simulated seconds
+advance by ticks divided by 120 regardless of device throughput.
+
 Use `full: false` for isolated checks. The default full proof additionally
 samples both ten-second chambers and the four-second C5 crash. Optional
 synchronous callbacks `onFrame(frame, scene)` and `onProgress(sample)` receive

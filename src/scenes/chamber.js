@@ -250,7 +250,11 @@ export class ChamberGPU {
     });
     d.queue.writeBuffer(this.buffers[0], 0, data);
   }
-  async run(
+  async run(ticks, options) {
+    return (await this.capture(1, ticks, options))[0];
+  }
+  async capture(
+    count,
     ticks,
     {
       open = true,
@@ -276,69 +280,80 @@ export class ChamberGPU {
     let popped = false;
     try {
       d.queue.writeBuffer(this.param, 0, params);
-      const encoder = d.createCommandEncoder();
-      const pass = encoder.beginComputePass();
-      const dispatch = (name) => {
-        pass.setPipeline(this.conn.pipelines[name]);
-        pass.setBindGroup(0, this.groups[this.current]);
-        pass.dispatchWorkgroups(Math.ceil(this.count / 64));
-        this.current = 1 - this.current;
-        this.dispatches++;
-        if (name === "collide") this.collisionDispatches++;
-      };
-      for (let t = 0; t < ticks; t++) {
-        dispatch("integrate");
-        if (!skipCollision) for (let j = 0; j < 4; j++) dispatch("collide");
-        dispatch("finalize");
+      const frameBytes = this.bytes;
+      const size = count * frameBytes;
+      if (this.staging.size < size) {
+        const replacement = d.createBuffer({ size, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+        this.staging.destroy();
+        this.staging = replacement;
       }
-      pass.end();
-      encoder.copyBufferToBuffer(
-        this.buffers[this.current],
-        0,
-        this.staging,
-        0,
-        this.bytes,
-      );
+      const encoder = d.createCommandEncoder();
+      const frames = [];
+      for (let i = 0; i < count; i++) {
+        const pass = encoder.beginComputePass();
+        const dispatch = (name) => {
+          pass.setPipeline(this.conn.pipelines[name]);
+          pass.setBindGroup(0, this.groups[this.current]);
+          pass.dispatchWorkgroups(Math.ceil(this.count / 64));
+          this.current = 1 - this.current;
+          this.dispatches++;
+          if (name === "collide") this.collisionDispatches++;
+        };
+        for (let t = 0; t < ticks; t++) {
+          dispatch("integrate");
+          if (!skipCollision) for (let j = 0; j < 4; j++) dispatch("collide");
+          dispatch("finalize");
+        }
+        pass.end();
+        const offset = i * frameBytes;
+        encoder.copyBufferToBuffer(this.buffers[this.current], 0, this.staging, offset, this.bytes);
+        this.ticks += ticks;
+        frames.push({ ticks: this.ticks, dispatches: this.dispatches, collisionDispatches: this.collisionDispatches });
+      }
       d.queue.submit([encoder.finish()]);
-      await this.staging.mapAsync(GPUMapMode.READ);
-      const copy = this.staging.getMappedRange().slice(0);
-      this.staging.unmap();
-      this.ticks += ticks;
+      await this.staging.mapAsync(GPUMapMode.READ, 0, size);
+      let copy;
+      try {
+        copy = this.staging.getMappedRange(0, size).slice(0);
+      } finally {
+        this.staging.unmap();
+      }
       popped = true;
       const error = await d.popErrorScope();
       if (error) throw Error(error.message);
-      const fp = new Float32Array(copy),
-        up = new Uint32Array(copy);
-      let pairHits = 0,
-        wallHits = 0,
-        floorHits = 0,
-        escapes = 0;
-      const balls = Array.from({ length: this.count }, (_, i) => {
-        const j = i * 12;
-        pairHits += up[j + 8];
-        wallHits += up[j + 9];
-        floorHits += up[j + 10];
-        escapes += up[j + 11];
+      return frames.map((stats, index) => {
+        const offset = index * frameBytes;
+        const fp = new Float32Array(copy, offset, frameBytes / 4),
+          up = new Uint32Array(copy, offset, frameBytes / 4);
+        let pairHits = 0,
+          wallHits = 0,
+          floorHits = 0,
+          escapes = 0;
+        const balls = Array.from({ length: this.count }, (_, i) => {
+          const j = i * 12;
+          pairHits += up[j + 8];
+          wallHits += up[j + 9];
+          floorHits += up[j + 10];
+          escapes += up[j + 11];
+          return {
+            id: i,
+            p: [fp[j], fp[j + 1], fp[j + 2]],
+            r: fp[j + 3],
+            v: [fp[j + 4], fp[j + 5], fp[j + 6]],
+            flash: fp[j + 7],
+            escaped: !!up[j + 11],
+          };
+        });
         return {
-          id: i,
-          p: Array.from(fp.slice(j, j + 3)),
-          r: fp[j + 3],
-          v: Array.from(fp.slice(j + 4, j + 7)),
-          flash: fp[j + 7],
-          escaped: !!up[j + 11],
+          balls,
+          open,
+          ...stats,
+          pairHits,
+          wallHits,
+          floorHits,
+          escapes,
         };
       });
-      return {
-        balls,
-        open,
-        ticks: this.ticks,
-        dispatches: this.dispatches,
-        collisionDispatches: this.collisionDispatches,
-        pairHits,
-        wallHits,
-        floorHits,
-        escapes,
-      };
     } finally {
       this.busy = false;
       if (!popped) await d.popErrorScope();

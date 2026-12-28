@@ -78,14 +78,19 @@ function setGlobal(t, key, value) {
 
 // A no-op command recorder exercises resource cleanup and must never
 // qualify as a successful GPU proof. No integration occurs in this test.
-function noOpDevice(t) {
+function noOpDevice(t, markers = false) {
+  const calls = { bindings: [], encoders: 0, submissions: 0, maps: 0, copies: [] };
   setGlobal(t, "GPUBufferUsage", { STORAGE: 1, COPY_DST: 2, COPY_SRC: 4, UNIFORM: 8, MAP_READ: 16 });
   setGlobal(t, "GPUMapMode", { READ: 1 });
   const buffers = [];
   let dispatches = 0;
   const pass = {
-    setPipeline() {},
-    setBindGroup() {},
+    setPipeline(entry) {
+      this.entry = entry;
+    },
+    setBindGroup(_, group) {
+      calls.bindings.push([this.entry, group]);
+    },
     dispatchWorkgroups() {
       dispatches++;
     },
@@ -104,33 +109,55 @@ function noOpDevice(t) {
     async createComputePipelineAsync({ compute }) {
       return compute.entryPoint;
     },
-    queue: { writeBuffer() {}, submit() {} },
+    queue: {
+      writeBuffer(b, offset, data) {
+        b.initial = data;
+      },
+      submit() {
+        calls.submissions++;
+      },
+    },
     createBuffer({ size }) {
       const b = {
+        size,
+        data: new ArrayBuffer(size),
         destroyed: false,
         destroy() {
           this.destroyed = true;
         },
-        async mapAsync() {},
+        async mapAsync() {
+          calls.maps++;
+        },
         getMappedRange() {
-          return new ArrayBuffer(size);
+          return this.data;
         },
         unmap() {},
       };
       buffers.push(b);
       return b;
     },
-    createBindGroup() {},
+    createBindGroup({ entries }) {
+      return entries;
+    },
     pushErrorScope() {},
     async popErrorScope() {
       return null;
     },
     createCommandEncoder() {
+      calls.encoders++;
       return {
         beginComputePass() {
           return pass;
         },
-        copyBufferToBuffer() {},
+        copyBufferToBuffer(src, _, dst, offset, size) {
+          calls.copies.push([dispatches, offset, size]);
+          if (markers) {
+            // Replay uploaded bytes with a dispatch marker to test offset decoding only.
+            const data = src.initial ?? buffers[0].initial;
+            new Uint8Array(dst.data, offset, size).set(new Uint8Array(data.buffer ?? data));
+            new Float32Array(dst.data, offset, 1)[0] = dispatches;
+          }
+        },
         finish() {},
       };
     },
@@ -139,7 +166,7 @@ function noOpDevice(t) {
   setGlobal(t, "navigator", {
     gpu: { requestAdapter: async () => ({ requestDevice: async () => device }) },
   });
-  return { device, buffers, pipes: {}, dispatchCount: () => dispatches };
+  return { calls, device, buffers, pipes: {}, dispatchCount: () => dispatches };
 }
 
 test("No-op dispatch fails the very first distance fixture and frees every buffer", async (t) => {
@@ -217,4 +244,70 @@ test("public verification rejects a zero sphere readback even after dispatch", a
   assert.equal(conn.dispatchCount(), 6);
   assert.ok(conn.buffers.length > 0 && conn.buffers.every((b) => b.destroyed));
   assert.equal(conn.device.destructions, 1);
+});
+
+for (const id of ["closed", "crash"]) {
+  test(
+    id + " capture decodes distinct stride snapshots in one submission and reuses storage",
+    async (t) => {
+      const { calls, buffers } = noOpDevice(t, true);
+      const session = await openPhysicsScene(id);
+      try {
+        for (const args of [[0], [13], [1.5], [1, 0], [1, 1.25], [12, 11], [1, Infinity]]) {
+          await assert.rejects(session.capture(...args), RangeError);
+        }
+        assert.equal(calls.encoders, 0);
+        const batch = session.capture(3, 2);
+        await assert.rejects(session.step(), /busy/);
+        const frames = await batch;
+        const perTick = id === "closed" ? 6 : 84;
+        assert.deepEqual(
+          frames.map((f) => f.ticks),
+          [2, 4, 6],
+        );
+        for (const f of frames) {
+          assert.equal(f.dispatches, f.ticks * perTick);
+          assert.equal(f.metrics.finite, true);
+          assert.equal((f.balls ?? f.bodies)[0].p[0], f.dispatches);
+          if (id === "closed") assert.equal(f.collisionDispatches, f.ticks * 4);
+          else assert.equal(f.edgeStates[0][0], f.dispatches);
+        }
+        assert.equal(calls.encoders, 1);
+        assert.equal(calls.submissions, 1);
+        assert.equal(calls.maps, 1);
+        assert.equal(calls.copies.length, id === "closed" ? 3 : 6);
+        if (id === "crash") {
+          const { bindings } = calls;
+          const projections = bindings.flatMap(([name], i) => (name === "projectDummy" ? [i] : []));
+          assert.equal(projections.length, 16 * 6);
+          for (const i of projections) {
+            const previous = bindings[i - 1],
+              current = bindings[i],
+              next = bindings[i + 1];
+            assert.equal(previous[0], "project");
+            // The serial solve modifies the previous output directly.
+            assert.equal(current[1][1].resource.buffer, previous[1][1].resource.buffer);
+            assert.equal(current[1][1].resource.buffer, next[1][0].resource.buffer);
+          }
+        }
+        const allocated = buffers.length;
+        assert.deepEqual(
+          (await session.capture(2)).map((f) => f.ticks),
+          [7, 8],
+        );
+        assert.equal((await session.step()).ticks, 9);
+        assert.equal(buffers.length, allocated);
+      } finally {
+        session.dispose();
+      }
+      assert.ok(buffers.every((b) => b.destroyed));
+      await assert.rejects(session.capture(1), /disposed/);
+    },
+  );
+}
+
+test("Oversized crash fixtures cannot silently exceed the GPU bounds table", (t) => {
+  const conn = noOpDevice(t);
+  assert.throws(() => new GPUCrash(conn, {particles: Array(513), bonds: []}), /tile capacity/);
+  assert.equal(conn.buffers.length, 0);
 });

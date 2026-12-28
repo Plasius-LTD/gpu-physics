@@ -97,19 +97,23 @@ export async function openPhysicsScene(id, options = {}) {
   try {
     gpu = spec.create(conn);
     let last = positions(spec.start);
-    return {
-      id,
-      scene: structuredClone(spec.scene),
-      adapter: conn.details,
-      initial: structuredClone(spec.describe(spec.start)),
-      dispose,
-      async step(ticks = 1) {
-        if (disposed || busy) throw new Error("Scene disposed or busy");
-        if (!Number.isInteger(ticks) || ticks < 1 || ticks > 120)
-          throw new RangeError("Expected 1–120 ticks");
-        busy = true;
-        try {
-          const raw = await gpu.run(ticks, spec.settings);
+    async function capture(count, stride = 1) {
+      if (disposed || busy) throw new Error("Scene disposed or busy");
+      if (
+        !Number.isInteger(count) ||
+        count < 1 ||
+        count > 12 ||
+        !Number.isInteger(stride) ||
+        stride < 1 ||
+        count * stride > 120
+      )
+        throw new RangeError(
+          "Expected 1–12 frames and a positive integer stride totalling at most 120 ticks",
+        );
+      busy = true;
+      try {
+        const frames = await gpu.capture(count, stride, spec.settings);
+        return frames.map((raw) => {
           const next = positions(raw);
           if (
             !raw.dispatches ||
@@ -122,12 +126,23 @@ export async function openPhysicsScene(id, options = {}) {
             throw new Error("Non-finite WebGPU readback");
           last = next;
           return result;
-        } catch (error) {
-          dispose();
-          throw error;
-        } finally {
-          busy = false;
-        }
+        });
+      } catch (error) {
+        dispose();
+        throw error;
+      } finally {
+        busy = false;
+      }
+    }
+    return {
+      id,
+      scene: structuredClone(spec.scene),
+      adapter: conn.details,
+      initial: structuredClone(spec.describe(spec.start)),
+      dispose,
+      capture,
+      async step(ticks = 1) {
+        return (await capture(1, ticks))[0];
       },
     };
   } catch (error) {

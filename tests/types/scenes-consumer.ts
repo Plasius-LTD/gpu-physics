@@ -9,12 +9,15 @@ async function review() {
   try {
     const position: Vec3 = (await crash.step(5)).bodies[crash.scene.nodes.head]
       .p;
+    const frames = await crash.capture(12, 10);
+    console.log(frames[0].metrics.cabinEscape);
     console.log(position, crash.initial.metrics.torsoStrain);
   } finally {
     crash.dispose();
   }
   const chamber = await openPhysicsScene("no-contacts", { seed: 0 });
   try {
+    console.log((await chamber.capture(3))[0].balls.length);
     console.log(chamber.initial.balls[0].p, (await chamber.step()).pairHits);
   } finally {
     chamber.dispose();

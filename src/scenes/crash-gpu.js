@@ -193,7 +193,7 @@ fn move4(ids:vec4u,g0:vec3f,g1:vec3f,g2:vec3f,g3:vec3f,error:f32,k:f32){
 }
 @compute @workgroup_size(1) fn projectDummy(@builtin(global_invocation_id) gid:vec3u){
  if(gid.x!=0u){return;}
- for(var j=0u;j<u.n;j++){dst[j]=src[j];}
+ // A reverse binding makes dst the current state. Only this invocation writes it.
  let nc=u32(fitData[7].x);let nd=u32(fitData[7].y);let na=u32(fitData[7].z);let nh=u32(fitData[7].w);
  let base=8u+nc;
  // Two serial sweeps per contact iteration: distance first, then angular.
@@ -240,12 +240,38 @@ fn mounted(i:u32)->bool{
   }
  }return false;
 }
-@compute @workgroup_size(64) fn contact(@builtin(global_invocation_id) gid:vec3u){
+// Each workgroup builds a conservative index of the current positions.
+// The 338-slot scene fits 64 blocks of eight. Do not reuse these bounds
+// across projection or contact sweeps: both can change every position.
+var<workgroup> blockLo:array<vec3f,64>;
+var<workgroup> blockHi:array<vec3f,64>;
+fn buildBounds(lane:u32){
+ var lo=vec3f(1e30);var hi=-lo;
+ for(var j=lane*8u;j<min(u.n,(lane+1u)*8u);j++){
+  if(src[j].tags.x==0u){continue;}
+  let p=src[j].p;lo=min(lo,p.xyz-vec3f(p.w));hi=max(hi,p.xyz+vec3f(p.w));
+ }
+ blockLo[lane]=lo;blockHi[lane]=hi;workgroupBarrier();
+}
+fn disjoint(k:u32,lo:vec3f,hi:vec3f)->bool{
+ return any(hi<blockLo[k])||any(lo>blockHi[k]);
+}
+@compute @workgroup_size(64) fn contact(@builtin(global_invocation_id) gid:vec3u,@builtin(local_invocation_index) lane:u32){
+ buildBounds(lane);
  let i=gid.x;if(i>=u.n){return;}var b=src[i];if(b.tags.x==0u){dst[i]=b;return;}var dp=vec3f(0);var count=0.0;var contactHit=false;var objectHit=false;
  let freeDebris=b.tags.x==3u&&!mounted(i);
- for(var j=0u;j<u.n;j++){
+ // Car cells never collide with each other. All other groups, including
+ // newly activated children, retain their original visit order.
+ let first=select(0u,adjacent[u.n*u.stride],b.tags.x==1u);
+ // Expand outward to cover f32 rounding of the narrow-phase faces.
+ let reach=vec3f(b.p.w)+(abs(b.p.xyz)+vec3f(1.0))*0.000004;
+ for(var k=first/8u;k<(u.n+7u)/8u;k++){
+  if(disjoint(k,b.p.xyz-reach,b.p.xyz+reach)){continue;}
+  for(var j=max(first,k*8u);j<min(u.n,(k+1u)*8u);j++){
   if(i==j){continue;}
-  let o=src[j];if(o.tags.x==0u){continue;}if(b.tags.x==1u&&b.tags.x==o.tags.x){continue;}
+  let group=src[j].tags.x;
+  if(group==0u||(b.tags.x==1u&&group==1u)){continue;}
+  let o=src[j];
   let link=linked[i*u.n+j];if(link==0xffffffffu){continue;}if(link>0u&&edgeState[link-1u].y>0.0){continue;}
   let c=shapeContact(b,o,i,j);if(c.w<=0.0){continue;}
   let n=c.xyz;let ratio=b.v.w/(b.v.w+o.v.w);dp+=n*(c.w+.000001)*ratio;count+=1.0;
@@ -254,6 +280,7 @@ fn mounted(i:u32)->bool{
    if(i<j){contactHit=true;}
    if(freeDebris&&o.tags.x==4u){objectHit=true;}
   }
+ }
  }
  if(contactHit&&(b.tags.y&4u)==0u){b.tags.y|=4u;b.hits.z+=1u;}
  if(objectHit&&(b.tags.y&8u)==0u){b.tags.y|=8u;b.hits.w+=1u;}
@@ -289,21 +316,37 @@ fn capsuleDelta(a:Body,b:Body,v:Body,r:f32,which:u32)->vec4f{
  let w=select(select(-v.v.w,b.v.w*t,which==1u),a.v.w*s,which==0u);
  return vec4f(hit.xyz*hit.w*w/den,1.0);
 }
-@compute @workgroup_size(64) fn limbContact(@builtin(global_invocation_id) gid:vec3u){
+// Cache segment bounds after contact, using the same endpoint expansion
+// as capsuleBox. Only overlapping voxels need the distance minimization.
+var<workgroup> limbLo:array<vec3f,64>;
+var<workgroup> limbHi:array<vec3f,64>;
+@compute @workgroup_size(64) fn limbContact(@builtin(global_invocation_id) gid:vec3u,@builtin(local_invocation_index) lane:u32){
+ let nc=u32(fitData[7].x);
+ if(lane<nc){
+  let e=fitData[8u+lane];let a=src[u32(e.x)].p.xyz;let b=src[u32(e.y)].p.xyz;
+  limbLo[lane]=min(a,b)-vec3f(e.z);limbHi[lane]=max(a,b)+vec3f(e.z);
+ }
+ buildBounds(lane);
  let i=gid.x;if(i>=u.n){return;}var b=src[i];
  if(b.tags.x==0u){dst[i]=b;return;}
  var correction=vec3f(0);var count=0.0;
- let nc=u32(fitData[7].x);
+
  if(b.tags.x==2u){
   for(var k=1u;k<=adjacent[i*u.stride];k++){
    let e=edges[adjacent[i*u.stride+k]];if(e.data.w<=0.0){continue;}
    let A=src[e.ids.x];let B=src[e.ids.y];let which=select(1u,0u,i==e.ids.x);
-   for(var j=0u;j<u.n;j++){let v=src[j];if(v.tags.z==0u||v.tags.x==0u){continue;}
+   let lo=min(A.p.xyz,B.p.xyz)-vec3f(e.data.w);
+   let hi=max(A.p.xyz,B.p.xyz)+vec3f(e.data.w);
+   for(var tile=0u;tile<(u.n+7u)/8u;tile++){
+    if(disjoint(tile,lo,hi)){continue;}
+    for(var j=tile*8u;j<min(u.n,(tile+1u)*8u);j++){let v=src[j];if(v.tags.z==0u||v.tags.x==0u){continue;}
     let c=capsuleDelta(A,B,v,e.data.w,which);correction+=c.xyz;count+=c.w;
+    }
    }
   }
  }else if(b.tags.z!=0u){
   for(var k=0u;k<nc;k++){
+   if(k<64u&&(any(limbHi[k]<b.p.xyz-vec3f(b.p.w))||any(limbLo[k]>b.p.xyz+vec3f(b.p.w)))){continue;}
    let e=fitData[8u+k];let c=capsuleDelta(src[u32(e.x)],src[u32(e.y)],b,e.z,2u);correction+=c.xyz;count+=c.w;
   }
  }
@@ -350,6 +393,11 @@ fn capsuleDelta(a:Body,b:Body,v:Body,r:f32,which:u32)->vec4f{
  b.v=vec4f(vel*.999,b.v.w);dst[i]=b;
 }
 `;
+// Copy directly into owned arrays without an intermediate typed slice per edge.
+function readFour(view, j) {
+  return [view[j], view[j + 1], view[j + 2], view[j + 3]];
+}
+
 export async function connect() {
   if (!globalThis.navigator?.gpu) throw Error("WebGPU is unavailable in this browser");
   const adapter = await navigator.gpu.requestAdapter({ powerPreference: "high-performance" });
@@ -420,6 +468,7 @@ export class GPUCrash {
     this.scene = scene;
     this.n = scene.particles.length;
     this.ne = scene.bonds.length;
+    if (this.n > 512) throw new RangeError("Exceeded crash tile capacity");
     if (!this.n) throw Error("No bodies");
     this.bytes = this.n * 96;
     this.edgeBytes = Math.max(16, this.ne * 16);
@@ -443,7 +492,11 @@ export class GPUCrash {
       lists[e.b].push(i);
     });
     this.stride = 1 + Math.max(...lists.map((a) => a.length));
-    const adjacent = new Uint32Array(this.n * this.stride);
+    const adjacent = new Uint32Array(this.n * this.stride + 1);
+    // Store the immutable car prefix after the adjacency table. A splitting
+    // parent can deactivate, but no car slot is recycled as debris.
+    const firstOther = scene.particles.findIndex((body) => body.group !== 1);
+    adjacent[this.n * this.stride] = firstOther < 0 ? this.n : firstOther;
     lists.forEach((a, i) => adjacent.set([a.length, ...a], i * this.stride));
     this.adj = buf(adjacent.byteLength, RW);
     d.queue.writeBuffer(this.adj, 0, adjacent);
@@ -571,7 +624,11 @@ export class GPUCrash {
       }),
     );
   }
-  async run(
+  async run(ticks, options) {
+    return (await this.capture(1, ticks, options))[0];
+  }
+  async capture(
+    count,
     ticks,
     {
       barrier = true,
@@ -597,72 +654,90 @@ export class GPUCrash {
       d.pushErrorScope("validation");
       pending = true;
       d.queue.writeBuffer(this.param, 0, p);
-      const enc = d.createCommandEncoder(),
-        pass = enc.beginComputePass();
-      const dispatch = (entry, flip = true, n = this.n) => {
-        if (!n) return;
-        pass.setPipeline(this.conn.pipes[entry]);
-        pass.setBindGroup(0, this.groups[this.index]);
-        pass.dispatchWorkgroups(Math.ceil(n / 64));
-        this.dispatches++;
-        if (flip) this.index = 1 - this.index;
-      };
-      for (let t = 0; t < ticks; t++) {
-        dispatch("integrate");
-        dispatch("damage", false, this.ne);
-        if (this.splitCount) dispatch("subdivide");
-        for (let k = 0; k < (this.capsuleCount ? 16 : 8); k++) {
-          if (!skipConstraints) {
-            dispatch("project");
-            if (this.dummyRig && !skipRig) dispatch("projectDummy", true, 1);
-          }
-          if (!skipCore && !skipConstraints && this.coreCount && k % 2 === 0) {
-            dispatch("fitCore", false, 1);
-            dispatch("projectCore");
-          }
-          if (!skipContacts) {
-            dispatch("contact");
-            if (this.capsuleCount && !skipLimbs) dispatch("limbContact");
-          }
-        }
-        dispatch("finish");
+      const frameBytes = this.bytes + this.edgeBytes;
+      const size = count * frameBytes;
+      if (this.staging.size < size) {
+        const replacement = d.createBuffer({ size, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+        this.buffers[this.buffers.indexOf(this.staging)] = replacement;
+        this.staging.destroy();
+        this.staging = replacement;
       }
-      pass.end();
-      enc.copyBufferToBuffer(this.b[this.index], 0, this.staging, 0, this.bytes);
-      enc.copyBufferToBuffer(this.es, 0, this.staging, this.bytes, this.edgeBytes);
+      const enc = d.createCommandEncoder();
+      const frames = [];
+      for (let i = 0; i < count; i++) {
+        const pass = enc.beginComputePass();
+        const dispatch = (entry, flip = true, n = this.n) => {
+          if (!n) return;
+          pass.setPipeline(this.conn.pipes[entry]);
+          // The serial dummy projection writes the current buffer in place.
+          const binding = entry === "projectDummy" ? 1 - this.index : this.index;
+          pass.setBindGroup(0, this.groups[binding]);
+          pass.dispatchWorkgroups(Math.ceil(n / 64));
+          this.dispatches++;
+          if (flip) this.index = 1 - this.index;
+        };
+        for (let t = 0; t < ticks; t++) {
+          dispatch("integrate");
+          dispatch("damage", false, this.ne);
+          if (this.splitCount) dispatch("subdivide");
+          for (let k = 0; k < (this.capsuleCount ? 16 : 8); k++) {
+            if (!skipConstraints) {
+              dispatch("project");
+              if (this.dummyRig && !skipRig) dispatch("projectDummy", false, 1);
+            }
+            if (!skipCore && !skipConstraints && this.coreCount && k % 2 === 0) {
+              dispatch("fitCore", false, 1);
+              dispatch("projectCore");
+            }
+            if (!skipContacts) {
+              dispatch("contact");
+              if (this.capsuleCount && !skipLimbs) dispatch("limbContact");
+            }
+          }
+          dispatch("finish");
+        }
+        pass.end();
+        const offset = i * frameBytes;
+        enc.copyBufferToBuffer(this.b[this.index], 0, this.staging, offset, this.bytes);
+        enc.copyBufferToBuffer(this.es, 0, this.staging, offset + this.bytes, this.edgeBytes);
+        this.ticks += ticks;
+        frames.push({ ticks: this.ticks, dispatches: this.dispatches });
+      }
       d.queue.submit([enc.finish()]);
-      await this.staging.mapAsync(GPUMapMode.READ);
+      await this.staging.mapAsync(GPUMapMode.READ, 0, size);
       let copy;
       try {
-        copy = this.staging.getMappedRange().slice(0);
+        copy = this.staging.getMappedRange(0, size).slice(0);
       } finally {
         this.staging.unmap();
       }
-      this.ticks += ticks;
       pending = false;
       const err = await d.popErrorScope();
       if (err) throw Error(err.message);
-      const f = new Float32Array(copy),
-        u = new Uint32Array(copy);
-      const bodies = Array.from({ length: this.n }, (_, i) => {
-        const j = i * 24;
-        return {
-          p: Array.from(f.slice(j, j + 3)),
-          r: f[j + 3],
-          v: Array.from(f.slice(j + 4, j + 7)),
-          invMass: f[j + 7],
-          group: u[j + 12],
-          flags: u[j + 13],
-          shape: u[j + 14],
-          floor: u[j + 15],
-          hits: Array.from(u.slice(j + 16, j + 20)),
-          measure: Array.from(f.slice(j + 20, j + 24)),
-        };
+      return frames.map((stats, index) => {
+        const offset = index * frameBytes;
+        const f = new Float32Array(copy, offset, frameBytes / 4),
+          u = new Uint32Array(copy, offset, frameBytes / 4);
+        const bodies = Array.from({ length: this.n }, (_, i) => {
+          const j = i * 24;
+          return {
+            p: [f[j], f[j + 1], f[j + 2]],
+            r: f[j + 3],
+            v: [f[j + 4], f[j + 5], f[j + 6]],
+            invMass: f[j + 7],
+            group: u[j + 12],
+            flags: u[j + 13],
+            shape: u[j + 14],
+            floor: u[j + 15],
+            hits: readFour(u, j + 16),
+            measure: readFour(f, j + 20),
+          };
+        });
+        const edgeStates = Array.from({ length: this.ne }, (_, i) =>
+          readFour(f, this.bytes / 4 + i * 4),
+        );
+        return { bodies, edgeStates, ...stats };
       });
-      const edgeStates = Array.from({ length: this.ne }, (_, i) =>
-        Array.from(f.slice(this.bytes / 4 + i * 4, this.bytes / 4 + i * 4 + 4)),
-      );
-      return { bodies, edgeStates, ticks: this.ticks, dispatches: this.dispatches };
     } finally {
       this.busy = false;
       if (pending) await d.popErrorScope();
