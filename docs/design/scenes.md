@@ -67,24 +67,23 @@ enter the masks immediately upon activation. Capacity remains 512 slots.
 Limb evaluation reads the newly projected bodies directly. A 256-lane
 workgroup builds up to 16 capsule bounds and visits each slot once for
 candidate generation. An active voxel reserves an ordered run of jobs
-with one atomic addition. Each job evaluates the twelve-step segment
-search once, producing a voxel correction and two joint corrections.
+with one atomic addition. Each job uses the reference twelve-step search and scalar weight expression
+for each of its three receivers.
 Joint receivers gather positive bits in ascending edge and voxel order.
 Voxels gather by edge order. No floating-point atomics or host contact
 filter participate. If the candidate count exceeds 192 or there are more
 than 16 capsules, every receiver evaluates the full ordered list instead.
 The queue never limits the number of physical contacts.
 
-For the default crash this makes the limb dispatch one workgroup instead
-of 100. Including other kernels, a two-tick frame submits 532 workgroups
-instead of 3,700, still across 104 dispatches. The returned submitted
+For C5 both contact phases share one group. A two-tick frame submits
+164 workgroups over 72 dispatches. The returned submitted
 counts cover the 480 measured ticks of one benchmark mode. These counts
 cannot measure occupancy or the latency of a single larger workgroup.
 Core fit and sequential dependencies remain. Test cases at 1, 191, 192,
 193 and 256 simultaneous candidates compare joint and voxel velocities to
 the pre-queue solver.
 
-For each core fit, 64 lanes gather positions and rest data into at most
+For each fused core fit, 256 lanes gather positions and rest data into at most
 16 KiB of workgroup memory. Mass and covariance sums retain ascending
 slot order and the same polar iterations.
 Controls include a dense overlapping cluster beyond the grid boundary,
@@ -164,15 +163,25 @@ state for every distance projection. One workgroup owns all articulated
 outputs, waits for their projections, then solves two ordered rig sweeps.
 On alternating iterations another group gathers the projected core,
 fits the transform in the original slot order and applies it locally.
-Other lanes update only slots outside these groups. A foreign joint
-endpoint, overlapping membership, subdivision involving either group
-or a rig exceeding 64 slots keeps the original split path.
+This second group first computes one stress vector per edge, then
+receivers gather in adjacency order with separate mass weights. Exact
+rest-length edges count toward normalization but need no correction.
+Broken or degenerate edges contribute neither. Barriers separate stress,
+projection, scratch reuse, rigid fit and contact. A foreign joint endpoint,
+overlapping membership, subdivision involving either group, more than
+1,024 edges or a rig exceeding 64 slots keeps the split projection path.
 
-Body contact reads the complete projected output in the next dispatch.
-Limb contact follows in its own dispatch. Integration, damage, subdivision,
-sixteen three-dispatch iterations and finalization total 52 dispatches
-per default tick, or 104 per two-tick frame. Checks compare the dispatch
-counter separately because it is instrumentation.
+Common velocity on three live panel cells permits a shared translation
+during prediction only. A differential velocity or missing member expands
+the predictor immediately. Individual boundary responses, all local strain
+tests and all contacts remain active even on a translation tick.
+
+One 256-lane contact group reads the projected output and updates up to
+two bodies per lane. A storage barrier freezes post-body positions during
+limb evaluation. A second barrier precedes simultaneous application.
+The axis bins become queue scratch only after all broad-phase reads.
+Integration, damage, subdivision, sixteen two-dispatch iterations and
+finalization total 36 dispatches per default tick.
 
 This reduces scheduling work. It leaves per-slot integration, projection
 and boundary checks in place. The 96 initially dormant children return
@@ -288,3 +297,16 @@ stress through the fitted chassis. They keep the original full C5 physics.
 Do not infer general cluster sleep, angular inertia, continuous collision
 detection, authoritative PVOX compliance or physical GPU speed from this
 benchmark. Run the full crash on the intended hardware separately.
+
+### Volumetric controls
+
+Use benchmarkVoxelLattice with 64, 256, 1024 and 4096 cells and loads
+0, 0.25 and 1. Round the fraction to whole 64-cell blocks. Each block
+has 144 axial and 216 diagonal bonds. Links across the centre have
+stiffness 0.35 and others 0.9. Even blocks compress between planes,
+odd ones between 0.5 m spherical punches, with independent checks for
+penetration, mirror symmetry and transverse response. Each selected
+block wakes after eight ticks and remains refined. Compare with the
+full solver using the same four local iterations. Keep block contacts
+and the timing separate from the coupled crash. These blocks do not
+model inter-block interaction, rotation or fracture.

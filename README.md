@@ -344,3 +344,10 @@ work under compression even though net force and torque cancel. This
 isolated axial test has no rotation, inter-bar collisions or fracture.
 Use the full crash proof and timing separately. A passing bar benchmark
 does not qualify C5 or authoritative PVOX.
+
+For 3D deformation, replace both calls above with `benchmarkVoxelLattice`
+from the same entry. Use 256 cells and a loaded fraction of 1 to exercise
+both flat and spherical punches. Each 4×4×4 lattice has a compliant seam
+and stiff blocks. Check `work.sphericalContacts`, both peak strains and
+the final-state hash. The fixture uses prescribed supports and four local
+iterations. C5 retains its own 16 iterations and two ticks per display frame.

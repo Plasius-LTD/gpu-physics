@@ -37,3 +37,13 @@ bars. A local load, including balanced compression, activates the complete
 bar. This isolates classification and parallel reduction without assuming
 that an apparently quiet crash cell can safely ignore neighbouring stress.
 See the design notes for limits and the full-work reference mode.
+
+## Shared stress and contact scratch
+
+Limit the coupled path to 512 bodies and 1,024 bonds with disjoint rig and
+chassis ownership. Keep larger edge sets on split projection. Sharing a
+bond vector across its endpoints requires separate mass weighting and
+ordered gathers. Recycle scratch for rigid fitting only after every gather.
+One group also owns both contact phases so a storage barrier suffices.
+This trades global synchronization for potentially reduced parallelism.
+Compare against D on the same physical adapter before adopting this path.

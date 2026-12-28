@@ -24,7 +24,7 @@ async function diagnostic(mode) {
       "let first=select(0u,adjacent",
       "if(invalid){b.measure.w+=16384.0;} let first=select(0u,adjacent",
     );
-    if (mode === "unprotected") patch("guardMotion(lane);", "");
+    if (mode === "unprotected") patch("guardMotion(lane,64u);", "");
     if (mode === "oracle") {
       patch("mask=candidates(k,lo,hi);", "mask=0xffffffffu;");
       patch("for(var k=first/32u;", "for(var k=0u;");

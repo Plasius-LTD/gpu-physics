@@ -1,4 +1,4 @@
-import { openPhysicsScene, verifyPhysicsScenes, benchmarkVoxelIslands } from "../src/scenes.js";
+import { openPhysicsScene, verifyPhysicsScenes, benchmarkVoxelIslands, benchmarkVoxelLattice } from "../src/scenes.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { makeScene, initial, audit } from "../src/scenes/crash.js";
@@ -201,7 +201,7 @@ test("C5 bounds requests and releases buffers even when setup or readback fails"
     const pending = solver.run(5);
     await assert.rejects(solver.run(1), /concurrent/);
     await assert.rejects(pending, /invalid frame/);
-    assert.equal(conn.dispatchCount(), 260);
+    assert.equal(conn.dispatchCount(), 180);
   } finally {
     solver.destroy();
   }
@@ -230,7 +230,7 @@ for (const id of ["closed", "crash"]) {
     const pending = session.step();
     await assert.rejects(session.step(), /busy/);
     await assert.rejects(pending, /readback did not advance/);
-    assert.equal(conn.dispatchCount(), id === "crash" ? 52 : 6);
+    assert.equal(conn.dispatchCount(), id === "crash" ? 36 : 6);
     assert.ok(conn.buffers.length > 0 && conn.buffers.every((b) => b.destroyed));
     assert.equal(conn.device.destructions, 1);
     await assert.rejects(session.step(), /disposed/);
@@ -272,7 +272,7 @@ for (const id of ["closed", "crash"]) {
         const batch = session.capture(3, 2);
         await assert.rejects(session.step(), /busy/);
         const frames = await batch;
-        const perTick = id === "closed" ? 6 : 52;
+        const perTick = id === "closed" ? 6 : 36;
         assert.deepEqual(
           frames.map((f) => f.ticks),
           [2, 4, 6],
@@ -292,13 +292,11 @@ for (const id of ["closed", "crash"]) {
           const { bindings } = calls;
           for (let tick = 0; tick < 6; tick++) {
             for (let k = 0; k < 16; k++) {
-              const i = tick * perTick + 3 + k * 3;
-              const [projection, body, limb] = bindings.slice(i, i + 3);
+              const i = tick * perTick + 3 + k * 2;
+              const [projection, body] = bindings.slice(i, i + 2);
               assert.equal(projection[0], k % 2 ? "projectRig" : "projectRigCore");
-              assert.equal(body[0], k === 0 ? "seedContacts" : "reuseContacts");
-              assert.equal(limb[0], "limbContact");
+              assert.equal(body[0], k === 0 ? "seedIsland" : "reuseIsland");
               assert.equal(projection[1][1].resource.buffer, body[1][0].resource.buffer);
-              assert.equal(body[1][1].resource.buffer, limb[1][0].resource.buffer);
             }
           }
         }
@@ -330,7 +328,7 @@ test("C5 resolves each limb queue in one workgroup", async (t) => {
   const session = await openPhysicsScene("crash");
   try {
     await session.step();
-    const limbs = calls.groups.filter(([entry]) => entry === "limbContact");
+    const limbs = calls.groups.filter(([entry]) => entry.endsWith("Island"));
     assert.equal(limbs.length, 16);
     // One cooperative group shares ordered receiver results.
     assert.ok(limbs.every(([, n]) => n === 1));
@@ -346,7 +344,7 @@ test("A joint referencing a chassis body keeps the separate projection passes", 
   const solver = new GPUCrash(await connect(), scene);
   try {
     await solver.run(1);
-    assert.equal(conn.dispatchCount(), 84);
+    assert.equal(conn.dispatchCount(), 68);
     assert.equal(conn.calls.groups.filter(([name]) => name === "projectDummy").length, 16);
   } finally {
     solver.destroy();
@@ -361,35 +359,46 @@ test("Each tick rebuilds contacts after fracture and before reuse, even across c
     await solver.run(1, { skipConstraints: true });
     await solver.run(1, { reuseContacts: false });
     const stages = conn.calls.groups.map(([name]) => name);
-    assert.equal(stages.filter((name) => name === "seedContacts").length, 3);
-    assert.equal(stages.filter((name) => name === "reuseContacts").length, 45);
-    assert.equal(stages.filter((name) => name === "contact").length, 16);
+    assert.equal(stages.filter((name) => name === "seedIsland").length, 3);
+    assert.equal(stages.filter((name) => name === "reuseIsland").length, 45);
+    assert.equal(stages.filter((name) => name === "plainIsland").length, 16);
     for (const [i, stage] of stages.entries()) {
       if (stage === "subdivide") {
-        assert.ok(["projectRigCore", "seedContacts"].includes(stages[i + 1]));
+        assert.ok(["projectRigCore", "seedIsland"].includes(stages[i + 1]));
       }
-      if (stage === "reuseContacts") assert.equal(stages[i + 1], "limbContact");
+      if (stage === "reuseIsland") assert.ok(["projectRigCore", "projectRig", "reuseIsland", "finish"].includes(stages[i + 1]));
     }
   } finally {
     solver.destroy();
   }
 });
 
-test("island benchmark rejects no-op indirect dispatch and releases warmup buffers", async (t) => {
-  const { calls, device, buffers } = noOpDevice(t);
-  device.queue.onSubmittedWorkDone = async () => {};
-  device.createComputePipelineAsync = async ({ compute }) => ({
-    name: compute.entryPoint,
-    getBindGroupLayout() {},
-  });
-  await assert.rejects(benchmarkVoxelIslands(), /Invalid rigid translation/);
-  assert.equal(calls.groups.length, 40);
-  assert.equal(calls.maps, 1);
-  for (let i = 0; i < calls.groups.length; i += 4) {
-    const row = calls.groups.slice(i, i + 4);
-    assert.deepEqual(row.map(([pipeline]) => pipeline.name), ["classify", "refine", "classify", "refine"]);
-    assert.notEqual(row[1][1], row[3][1]);
-  }
-  assert.ok(buffers.length && buffers.every((b) => b.destroyed));
-  assert.equal(device.destructions, 1);
-});
+for (const [name, benchmark, reason] of [
+  ["island", benchmarkVoxelIslands, /Invalid rigid translation/],
+  ["lattice", benchmarkVoxelLattice, /Invalid translation or solve count/],
+]) {
+  test(
+    name + " benchmark rejects no-op indirect dispatch and releases warmup buffers",
+    async (t) => {
+      const { calls, device, buffers } = noOpDevice(t);
+      device.queue.onSubmittedWorkDone = async () => {};
+      device.createComputePipelineAsync = async ({ compute }) => ({
+        name: compute.entryPoint,
+        getBindGroupLayout() {},
+      });
+      await assert.rejects(benchmark(), reason);
+      assert.equal(calls.groups.length, 40);
+      assert.equal(calls.maps, 1);
+      for (let i = 0; i < calls.groups.length; i += 4) {
+        const row = calls.groups.slice(i, i + 4);
+        assert.deepEqual(
+          row.map(([pipeline]) => pipeline.name),
+          ["classify", "refine", "classify", "refine"],
+        );
+        assert.notEqual(row[1][1], row[3][1]);
+      }
+      assert.ok(buffers.length && buffers.every((b) => b.destroyed));
+      assert.equal(device.destructions, 1);
+    },
+  );
+}

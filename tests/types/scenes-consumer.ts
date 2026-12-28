@@ -2,6 +2,7 @@ import {
   openPhysicsScene,
   benchmarkPhysicsScene,
   benchmarkVoxelIslands,
+  benchmarkVoxelLattice,
   verifyPhysicsScenes,
   STEP,
   type Vec3,
@@ -24,6 +25,7 @@ async function review() {
   } finally {
     chamber.dispose();
   }
+  console.log((await benchmarkVoxelLattice()).work.peakSoftStrain);
   const scaled = await benchmarkVoxelIslands({cells: 256, loadedFraction: 0.25});
   console.log(scaled.work.refinedCellTicks);
   const report = await benchmarkPhysicsScene("closed", {

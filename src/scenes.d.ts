@@ -299,3 +299,24 @@ export function benchmarkVoxelIslands(options?: {
   reference?: boolean;
   onProgress?: (progress:BenchmarkProgress)=>void;
 }):Promise<IslandBenchmark>;
+/** Separate cubic island fixture with an axially loaded compliant seam. */
+export interface LatticeBenchmark extends Omit<IslandBenchmark, "id" | "work"> {
+  id: "lattice";
+  work: IslandBenchmark["work"] & {
+    peakSoftStrain: number;
+    peakStiffStrain: number;
+    /** Largest transverse component in the final local frame, metres. */
+    maxTransverse: number;
+    bondsPerIsland: 360;
+    sphericalContacts: number;
+  };
+}
+export function benchmarkVoxelLattice(options?: {
+  /** 64–4096 cells, in multiples of 64. Defaults to 256. */
+  cells?: number;
+  /** Fraction of whole lattices loaded by paired platens. Defaults to 0.25. */
+  loadedFraction?: number;
+  /** Resolve every island for comparison with queued refinement. */
+  reference?: boolean;
+  onProgress?: (progress: BenchmarkProgress) => void;
+}): Promise<LatticeBenchmark>;

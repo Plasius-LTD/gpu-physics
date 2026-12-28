@@ -8,6 +8,7 @@
 
 ## [Unreleased]
 
+- Combine C5 contact stages, share bond stresses and add benchmarkVoxelLattice for mixed-material 3D loading (#48).
 - Queue limb pairs once per iteration with dense fallback. Add a GPU island benchmark for translation and opposing loads (#48).
 
 - Reuse per-tick GPU body-contact candidates with a per-projection movement guard and ordered fallback (#48).
