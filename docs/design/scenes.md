@@ -53,7 +53,7 @@ Each sweep schedules distance, angle and hinge operations in dependency
 layers. Each endpoint's next operation must follow its preceding operation.
 At most eight independent operations share a layer, with a storage barrier
 between layers. Repeated endpoints in a hinge still combine their gradients.
-The split path runs two sweeps, sixteen contact iterations and 84 dispatches per C5 tick.
+The split path runs two sweeps, sixteen contact iterations and 68 dispatches per C5 tick with fused contacts.
 
 The workgroup builds per-axis occupancy masks over the current positions.
 Each word covers 32 consecutive body IDs. Mark every cell touched by each
@@ -64,7 +64,9 @@ but cannot exclude an intersecting interval. An expanded box check filters
 coarse-cell candidates before the connectivity lookup. Dormant children
 enter the masks immediately upon activation. Capacity remains 512 slots.
 
-Limb evaluation reads the newly projected bodies directly. A 256-lane
+The following queue describes the rejected I experiment. K uses the
+full ordered path at every occupancy. Limb evaluation reads the
+newly projected bodies directly. A 256-lane
 workgroup builds up to 16 capsule bounds and visits each slot once for
 candidate generation. An active voxel reserves an ordered run of jobs
 with one atomic addition. Each job uses the reference twelve-step search and scalar weight expression
@@ -163,7 +165,7 @@ state for every distance projection. One workgroup owns all articulated
 outputs, waits for their projections, then solves two ordered rig sweeps.
 On alternating iterations another group gathers the projected core,
 fits the transform in the original slot order and applies it locally.
-This second group first computes one stress vector per edge, then
+In I this second group first computed one stress vector per edge, then
 receivers gather in adjacency order with separate mass weights. Exact
 rest-length edges count toward normalization but need no correction.
 Broken or degenerate edges contribute neither. Barriers separate stress,
@@ -310,3 +312,33 @@ block wakes after eight ticks and remains refined. Compare with the
 full solver using the same four local iterations. Keep block contacts
 and the timing separate from the coupled crash. These blocks do not
 model inter-block interaction, rotation or fracture.
+
+### Candidate K and the physical reference
+
+The Apple Metal factorial test in tests/browser/isolation compared 15
+early and 15 full runs. Shared stress diverged at tick 1, queued contacts
+at tick 155. Panel prediction and the two direct controls individually
+matched D. K combines these three exact source slices. The chassis group
+now uses projectBody per receiver. Limb resolution always uses the direct
+ordered scan. Retain the now-unused stress helpers and the queue setup
+for this controlled comparison only. No reduction in solver iterations
+or sampling is permitted. Reassess cleanup separately after measurement.
+
+Run D, K and D again on the same adapter. Compare the six early frames and
+all 97 full states, excluding only the checked dispatch counters. Require
+all 29 fixtures and six rejection controls. Separately compare 240 measured
+frames after 10 warmups with two fixed ticks per frame. Record resident
+wall p95 against 5 ms and report GPU timestamps and mapped costs separately.
+
+Only if the combined reference holds, evaluate rigid islands against full
+work at identical cadence. For pure translation with no external forces
+test constant momentum and kinetic energy against an analytic free body.
+For isolated impulses measure momentum change against applied impulse.
+Check kinetic loss against restitution for isolated frictionless impacts.
+Use tolerances derived from the full reference and f32 error for each
+fixture before optimizing. For forced or dissipative scenes include
+external work and dissipation rather than assuming constant kinetic energy.
+Require local activation on balanced compression, propagation to remote
+bonds, topology changes and wake on moving supports. Keep a full-work
+fallback for uncertain bounds or stresses. No general rigid-island or
+authoritative PVOX claim follows from the isolated lattice benchmark.

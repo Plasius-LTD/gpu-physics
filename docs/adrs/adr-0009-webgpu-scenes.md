@@ -47,3 +47,11 @@ ordered gathers. Recycle scratch for rigid fitting only after every gather.
 One group also owns both contact phases so a storage barrier suffices.
 This trades global synchronization for potentially reduced parallelism.
 Compare against D on the same physical adapter before adopting this path.
+
+## Physical replay correction
+
+The M2 Max isolation runs rejected shared stress arithmetic and queued
+capsule corrections. Keep the group schedule in candidate K but evaluate
+both corrections directly per receiver. Preserve the isolated source
+forms through combined qualification. The reference remains D until that
+qualification succeeds. See the design notes for the comparison protocol.

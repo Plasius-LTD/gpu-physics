@@ -1,5 +1,6 @@
 import {compare,stringify,canonical} from "./compare.mjs";
 const archived={
+ K:"5ff14ad6790e1b94139c5b46e09e209a94927ae97e32e04ba25cc851fcb58586",
  D:"b3a8292c65175ad5882021d87b754b813c384f86eb323cd0c4b1fce1f29db4be",
  G:"84d534cddee0a59acbdeb725bc4b06bf8ef7cc264975a80f8639b30912acab78",
  H:"0909777160393ccc61163804ef3604d570fbfb1010dbaf0e14444df057292355",
@@ -11,7 +12,7 @@ async function digest(text){
  return Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,"0")).join("");
 }
 async function load(id,manifest) {
- if(!matrix.includes(id)) throw Error("Unknown variant");
+ if(id!=="K"&&!matrix.includes(id)) throw Error("Unknown variant");
  const bundle=await (await fetch("./api/"+id+".js")).text();
  const hash=await digest(bundle);
  if(hash!==(archived[id]??manifest.variants[id].bundle))throw Error("Wrong build "+id);
@@ -47,6 +48,23 @@ export async function isolate({ids=matrix,mode="full",onRow=()=>{},onStart=()=>{
    raw:await digest(stringify(frames)),
    normalized:await digest("["+frames.map(canonical).join(",")+"]"),
    ...compare(baseline,frames)};
+  rows.push(row);
+  onRow(row);
+ }
+ return rows;
+}
+
+// Run timing outside the correctness readbacks and do not render during a sample.
+export async function bracket({scene="crash",onStart=()=>{},onRow=()=>{}}={}) {
+ if(!["closed","crash"].includes(scene))throw Error("Unsupported benchmark scene");
+ const rows=[];
+ for(const id of ["D","K","D"]){
+  onStart(id);
+  const {api,hash}=await load(id,{});
+  const report=await api.benchmarkPhysicsScene(scene);
+  if(!report.stateMatch||report.frames!==240||report.warmupFrames!==10||report.ticksPerFrame!==2)
+   throw Error("Incompatible workload or resident mismatch");
+  const row={id,hash,report};
   rows.push(row);
   onRow(row);
  }

@@ -1,4 +1,7 @@
 import { DT } from "./crash.js";
+// K preserves the hardware isolation controls verbatim. The stress and
+// queued-correction helpers remain inactive pending physical comparison.
+// See tests/browser/isolation/README.md and docs/design/scenes.md.
 const WGSL = /* wgsl */ `
 struct Body { p:vec4f, v:vec4f, old:vec4f, tags:vec4u, hits:vec4u, measure:vec4f }
 struct Edge { ids:vec4u, data:vec4f }
@@ -333,12 +336,7 @@ fn projectIslands(group:u32,lane:u32,fit:bool){
   solveLayers(lane);
   return;
  }
- for(var j=lane;j<u.edges;j+=256u){
-  let q=stress(j);
-  if(j<512u){corePositions[j]=q;}else{coreRest[j-512u]=q;}
- }
- workgroupBarrier();
- for(var i=lane;i<u.n;i+=256u){refine(i);}
+ for(var i=lane;i<u.n;i+=256u){if(src[i].tags.x!=2u){dst[i]=projectBody(i);}}
  if(fit){
   workgroupBarrier();
   storageBarrier();
@@ -610,7 +608,7 @@ fn collisionIsland(lane:u32,seed:bool,reuse:bool){
  }
  workgroupBarrier();
  let count=atomicLoad(&queued);
- let fast=u.capsules<=16u && count<=192u;
+ let fast=false;
  // Use the reference's scalar expression for every receiver. Reservations
  // determine addresses only, never the order in which impulses are added.
  if(fast && lane<count){

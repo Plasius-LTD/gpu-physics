@@ -323,9 +323,12 @@ The margin affects filtering only. It does not allow penetration, put bodies
 to sleep, or change capsule, stress or fracture resolution. These contacts
 remain discrete. See [the design notes](docs/design/scenes.md) for limits.
 
-C5 now packs up to 192 potential capsule/voxel pairs into one cooperative
-workgroup each iteration. Each accepted pair feeds both joints and the
-voxel. An oversized queue falls back to the complete ordered solve.
+C5 combines panel prediction with direct per-receiver projection and
+capsule resolution. The previous shared stress vectors and queued
+capsule corrections changed the trajectory on Apple Metal. The combined
+candidate keeps the same scheduling and scratch setup as the isolated
+controls while disabling both arithmetic shortcuts. Its hardware replay
+and timing must be assessed together before adoption.
 
 For an independent scaling test, run the following in a secure WebGPU page.
 

@@ -323,7 +323,7 @@ test("Oversized crash fixtures cannot silently exceed the GPU bounds table", (t)
 });
 
 
-test("C5 resolves each limb queue in one workgroup", async (t) => {
+test("C5 resolves ordered limb contacts in the body workgroup", async (t) => {
   const { calls } = noOpDevice(t, true);
   const session = await openPhysicsScene("crash");
   try {
@@ -402,3 +402,23 @@ for (const [name, benchmark, reason] of [
     },
   );
 }
+
+test("the coupled shader combines the pinned panel, direct projection and direct contact controls", async (t) => {
+  const { createHash } = await import("node:crypto");
+  const { device } = noOpDevice(t, true);
+  let shader;
+  const create = device.createShaderModule;
+  device.createShaderModule = (descriptor) => {
+    shader = descriptor.code;
+    return create(descriptor);
+  };
+  const session = await openPhysicsScene("crash");
+  try {
+    // Compare the exact module sent to WebGPU against the independently
+    // composed P + S-direct + C-direct controls from the isolation kit.
+    assert.equal(createHash("sha256").update(shader).digest("hex"),
+      "2785fbc31ab3cf6f22f01cdc660521c8cd5d60ca12597c520f9c66dad679c33a");
+  } finally {
+    session.dispose();
+  }
+});

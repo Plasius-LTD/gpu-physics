@@ -8,6 +8,7 @@
 
 ## [Unreleased]
 
+- Restore ordered per-receiver constraint and capsule arithmetic in the combined C5 candidate after physical replay drift (#48).
 - Combine C5 contact stages, share bond stresses and add benchmarkVoxelLattice for mixed-material 3D loading (#48).
 - Queue limb pairs once per iteration with dense fallback. Add a GPU island benchmark for translation and opposing loads (#48).
 
