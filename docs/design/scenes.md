@@ -415,3 +415,46 @@ swept contact candidates across moving domains, reciprocal impulses and
 angular inertia, active-set expansion on new contacts, articulation and
 fracture child insertion. Compare each with a full-work oracle before
 considering a replacement for D. Keep D's coupled checks mandatory.
+
+### N · Two-way moving contact
+
+Use `tests/browser/rigid.html` with the installed scenes bundle. Both runs
+sweep the same translating 215-cell shell toward an infinite plane at
+x = 3.5 m. For the loose interaction only, cells have spherical proxies
+at their actual centres and radii. A 35 kg sphere of radius 0.42 m initially
+rests at (−1.5, 0.42, 1.19) m and drives a second 12 kg sphere of radius
+0.32 m at (−0.8, 0.32, 2.08) m. The negative control translates both
+10 m in z. This is a horizontal test rig with shell weight compensated.
+The loose bodies experience gravity. The floor is frictionless for shell
+cells, rough for the balls. The wall is frictionless for both.
+
+The first sphere's near extent advances the whole-shell wake bound even
+on the miss path. Before that bound the shell translates uniformly and
+the supported spheres are in exact equilibrium. No deactivation follows
+contact. Each 1/1920 s step freezes canonical stresses, exchanges impulses
+in a 256-lane group and gathers cell forces. The same impulse drives
+opposite endpoints. Central, inelastic contacts use inverse mass and 15%
+overlap bias. Floor slip accounts for solid-sphere inertia 2mr²/5. The
+tangential impulse is capped at 0.38 times the normal impulse. World
+angular velocity advances a normalized quaternion. Contact counters
+count impulse-bearing substeps per pair, including sustained contact.
+The trace tracks metres, seconds and radians. Depth is maximum sampled
+overlap before correction. FloorImpulses counts friction applications.
+
+Require reciprocal impulses by count, normalized linear momentum error
+at most 0.001 after external impulses, spin momentum within 0.001 kg m²/s
+of accumulated ground torque impulse per axis, unit quaternion within
+1e-5, sampled loose overlap at most 25 mm and total mechanical energy
+at most 1.025 times initial kinetic energy. Energy includes rotation and
+gravitational potential relative to the supported position. Each sphere
+must move and rotate in the glancing case. Only the first may receive
+shell impulses. Neither may move in the miss case. Require remote strain,
+plasticity, mount failure and wall reaction in both. Glancing contact may
+change platen arrival so only the miss retains M's ballistic onset check.
+
+The extra exchange costs 32 encoded indirect dispatches per two-tick
+frame, one populated group per active substep. No performance inference
+follows from the work counts. Discrete contacts, spherical proxies and
+the single-shell bound exclude general CCD, calibrated vehicle dynamics,
+arbitrary rotating polyhedra and inter-shell contact. Occupant, joint
+and subdivision coupling remain outside this experiment.

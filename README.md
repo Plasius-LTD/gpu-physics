@@ -361,3 +361,12 @@ both flat and spherical punches. Each 4×4×4 lattice has a compliant seam
 and stiff blocks. Check `work.sphericalContacts`, both peak strains and
 the final-state hash. The fixture uses prescribed supports and four local
 iterations. C5 retains its own 16 iterations and two ticks per display frame.
+
+### Moving rigid bodies in the shell experiment
+
+Call `benchmarkC5RigidImpact()` from `@plasius/gpu-physics/scenes` for a
+glancing collision, or pass `{miss:true}` for a clear path. Repeat each
+with `reference:true` and compare `stateSha256` and the physical fields
+of every trace row on the same adapter. The second ball must roll without
+a direct shell hit. See [the fixture and limits](docs/design/scenes.md).
+This opt-in experiment leaves the full crash scene unchanged.

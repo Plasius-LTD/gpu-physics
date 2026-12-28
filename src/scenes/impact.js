@@ -77,7 +77,13 @@ export function impactMesh() {
   };
 }
 
-const shader = /* wgsl */ `
+import {
+  rigidSetup,
+  rigidShader,
+  floorShader,
+  auditRigid,
+} from "./rigid-impact.js";
+const shader = (rigid) => /* wgsl */ `
 struct State {
  d:vec4f, v:vec4f, stats:vec4f,
  // Audit witnesses only. These are never used to calculate forces.
@@ -116,7 +122,7 @@ var<workgroup> activeCount:atomic<u32>;
  if(i==0u){
   let n=atomicLoad(&activeCount);
   commands[0]=(u.edges+63u)/64u;commands[1]=n;commands[2]=1u;
-  commands[3]=(u.cells+63u)/64u;commands[4]=n;commands[5]=1u;
+  commands[3]=(u.cells+63u)/64u;commands[4]=n;commands[5]=1u;${rigid ? "commands[6]=1u;commands[7]=n;commands[8]=1u;" : ""}
  }
 }
 
@@ -175,8 +181,8 @@ var<workgroup> activeCount:atomic<u32>;
   stats.z=max(stats.z,r.audit.x);
  }
  var vel=state[id].v.xyz+force*(u.dt/cell.y);
- var offset=state[id].d.xyz+vel*u.dt;
- let overlap=cell.x+shift+offset.x-u.wall;
+${rigid ? " vel-=kick[i].xyz/cell.y;" : ""} var offset=state[id].d.xyz+vel*u.dt;
+${rigid ? floorShader : ""} let overlap=cell.x+shift+offset.x-u.wall;
  if(copy<u.loaded&&overlap>0.0){
   stats.x+=cell.y*max(0.0,vel.x+u.speed);
   stats.y+=1.0;stats.w=max(stats.w,overlap);
@@ -187,10 +193,13 @@ var<workgroup> activeCount:atomic<u32>;
  state[id].d=vec4f(offset,0);
  state[id].v=vec4f(vel,count);
 }
-`;
+${rigid ? rigidShader : ""}`;
 
 export function impactWords(mesh, copies) {
-  return copies * (mesh.cells.length * stride + mesh.edges * 8 + 4);
+  return (
+    copies * (mesh.cells.length * stride + mesh.edges * 8 + 4) +
+    (mesh.balls?.length ?? 0)
+  );
 }
 export function auditImpact(data, mesh, ticks, copies, loaded, reference) {
   const { cells, tiles, links, wall } = mesh;
@@ -212,7 +221,9 @@ export function auditImpact(data, mesh, ticks, copies, loaded, reference) {
     projections = 0;
   const responseBase = copies * cells.length * stride,
     poseBase = responseBase + copies * mesh.edges * 8;
-  let activeSteps = 0;
+  let activeSteps = 0,
+    witness = 0,
+    fields = {};
   for (let c = 0; c < copies; c++) {
     const base = c * cells.length * stride;
     let mass = 0,
@@ -229,7 +240,9 @@ export function auditImpact(data, mesh, ticks, copies, loaded, reference) {
     let expected = 0;
     if (reference) expected = steps;
     else if (c < loaded) {
-      const first = Math.ceil(((wall - front - 0.00001) * 120) / (speed * 2));
+      const first = Math.ceil(
+        ((wall - front - (mesh.lead ?? 0) - 0.00001) * 120) / (speed * 2),
+      );
       expected = Math.max(0, steps - (first - 1) * span);
     }
     if (n !== expected || data[pose + 2] !== steps - n)
@@ -242,6 +255,11 @@ export function auditImpact(data, mesh, ticks, copies, loaded, reference) {
         b = cells[i];
       if (data[a + 7] !== n) throw Error("Missing cell wake");
       mass += b.m;
+      if (mesh.balls) {
+        momentum[1] -= data[a + 30];
+        witness += data[a + 31];
+        if (b.p[1] + data[a + 1] < b.r - 1e-5) throw Error("Floor penetration");
+      }
       wallImpulse += data[a + 8];
       hits += data[a + 9];
       peakStrain = Math.max(peakStrain, data[a + 10]);
@@ -287,10 +305,22 @@ export function auditImpact(data, mesh, ticks, copies, loaded, reference) {
           (len - rest) ** 2;
       }
     }
+    if (mesh.balls) {
+      const result = auditRigid(
+        data.subarray(poseBase + 4),
+        momentum,
+        witness,
+        mesh.miss,
+        ticks,
+      );
+      energy += result.energy;
+      fields = result.fields;
+    }
     if (
+      (!mesh.balls || mesh.miss) &&
       (c < loaded &&
         translation + Math.max(...tiles.map((t) => t.front)) > wall + 0.001) !==
-      hits > 0
+        hits > 0
     )
       throw Error("Unexpected impact onset");
     impulse += wallImpulse;
@@ -330,6 +360,7 @@ export function auditImpact(data, mesh, ticks, copies, loaded, reference) {
         }),
     );
   return {
+    ...fields,
     ticks,
     translation,
     contacts,
@@ -345,10 +376,14 @@ export function auditImpact(data, mesh, ticks, copies, loaded, reference) {
     solves,
     projections,
     bondEvaluations: activeSteps * mesh.edges,
-    dispatches: (ticks / 2) * (1 + (reference || loaded ? 64 : 0)),
+    dispatches:
+      (ticks / 2) * (1 + (reference || loaded ? (mesh.balls ? 96 : 64) : 0)),
     workgroups:
       ticks / 2 +
-      activeSteps * (Math.ceil(mesh.edges / 64) + Math.ceil(cells.length / 64)),
+      activeSteps *
+        (Math.ceil(mesh.edges / 64) +
+          Math.ceil(cells.length / 64) +
+          (mesh.balls ? 1 : 0)),
   };
 }
 
@@ -372,7 +407,7 @@ function engine(device, pipe, mesh, copies, loaded, reference, work, trace) {
     const response = buffer(copies * mesh.edges * 32, STORAGE | COPY_SRC);
     const pose = buffer(copies * 16, STORAGE | COPY_SRC);
     const jobs = buffer(copies * 4, STORAGE);
-    const commands = buffer(24, STORAGE | INDIRECT);
+    const commands = buffer(mesh.balls ? 36 : 24, STORAGE | INDIRECT);
     const staging = buffer(size, COPY_DST | MAP_READ);
     const params = new Uint32Array([
       mesh.cells.length,
@@ -393,7 +428,7 @@ function engine(device, pipe, mesh, copies, loaded, reference, work, trace) {
         mesh.wall,
         speed,
         1 / (subdivisions * 120),
-        Math.max(...mesh.tiles.map((t) => t.front)),
+        Math.max(...mesh.tiles.map((t) => t.front)) + (mesh.lead ?? 0),
       ],
       4,
     );
@@ -406,10 +441,21 @@ function engine(device, pipe, mesh, copies, loaded, reference, work, trace) {
         ),
     );
     const resources = [state, response, ...shared, pose, jobs, commands];
+    const read = [state, response, pose];
+    if (mesh.balls) {
+      const balls = buffer(
+        mesh.balls.byteLength,
+        STORAGE | COPY_SRC | COPY_DST,
+        mesh.balls,
+      );
+      resources.push(balls, buffer(mesh.cells.length * 16, STORAGE));
+      read.push(balls);
+    }
     const groups = [
       [5, 6, 7, 8],
       [0, 1, 3, 5, 7],
-      [0, 1, 2, 4, 5, 6, 7],
+      [0, 1, 2, 4, 5, 6, 7, ...(mesh.balls ? [10] : [])],
+      ...(mesh.balls ? [[0, 2, 5, 6, 9, 10]] : []),
     ].map((slots, i) =>
       device.createBindGroup({
         layout: pipe[i].getBindGroupLayout(0),
@@ -421,7 +467,7 @@ function engine(device, pipe, mesh, copies, loaded, reference, work, trace) {
     );
     function copy(enc) {
       let offset = 0;
-      for (const b of [state, response, pose]) {
+      for (const b of read) {
         enc.copyBufferToBuffer(b, 0, staging, offset, b.size);
         offset += b.size;
       }
@@ -445,6 +491,11 @@ function engine(device, pipe, mesh, copies, loaded, reference, work, trace) {
             pass.setPipeline(pipe[1]);
             pass.setBindGroup(0, groups[1]);
             pass.dispatchWorkgroupsIndirect(commands, 0);
+            if (mesh.balls) {
+              pass.setPipeline(pipe[3]);
+              pass.setBindGroup(0, groups[3]);
+              pass.dispatchWorkgroupsIndirect(commands, 24);
+            }
             pass.setPipeline(pipe[2]);
             pass.setBindGroup(0, groups[2]);
             pass.dispatchWorkgroupsIndirect(commands, 12);
@@ -492,12 +543,21 @@ function engine(device, pipe, mesh, copies, loaded, reference, work, trace) {
   }
 }
 
-export async function benchmarkC5Impact({
-  copies = 1,
-  loadedFraction = 1,
+export async function benchmarkC5Impact(options) {
+  return runImpact(options);
+}
+export async function benchmarkC5RigidImpact({
+  miss = false,
   reference = false,
   onProgress,
 } = {}) {
+  if (typeof miss !== "boolean") throw new RangeError("Invalid rigid workload");
+  return runImpact({ reference, onProgress }, miss);
+}
+async function runImpact(
+  { copies = 1, loadedFraction = 1, reference = false, onProgress } = {},
+  miss,
+) {
   if (
     !Number.isInteger(copies) ||
     copies < 1 ||
@@ -514,16 +574,22 @@ export async function benchmarkC5Impact({
     mesh = impactMesh(),
     work = {},
     trace = [];
+  if (miss !== undefined) rigidSetup(mesh, miss);
   const conn = await requestSceneDevice(true);
   try {
     const device = conn.device,
-      module = device.createShaderModule({ code: shader });
+      module = device.createShaderModule({ code: shader(mesh.balls) });
     const errors = (await module.getCompilationInfo()).messages.filter(
       (m) => m.type === "error",
     );
     if (errors.length) throw Error(errors.map((e) => e.message).join(" | "));
     const pipe = await Promise.all(
-      ["classify", "evaluate", "advance"].map((entryPoint) =>
+      [
+        "classify",
+        "evaluate",
+        "advance",
+        ...(mesh.balls ? ["exchange"] : []),
+      ].map((entryPoint) =>
         device.createComputePipelineAsync({
           layout: "auto",
           compute: { module, entryPoint },
@@ -539,7 +605,14 @@ export async function benchmarkC5Impact({
         recordFinal: (b) => {
           bytes = b.slice();
         },
-        validate: (s) => ({ positions: [s.translation], hits: s.contacts }),
+        validate: (s) => ({
+          positions: [s.translation],
+          hits:
+            s.contacts +
+            (s.primaryShellHits ?? 0) +
+            (s.secondaryShellHits ?? 0) +
+            (s.primaryPairHits ?? 0),
+        }),
         create: () =>
           engine(device, pipe, mesh, copies, loaded, reference, work, trace),
       },
@@ -552,7 +625,7 @@ export async function benchmarkC5Impact({
       p = r + copies * mesh.edges * 8;
     for (let i = 7; i < r; i += stride) values[i] = 0;
     for (let i = r + 5; i < p; i += 8) values[i] = 0;
-    for (let i = p; i < values.length; i += 4) {
+    for (let i = p; i < p + 4 * copies; i += 4) {
       values[i + 2] = 0;
       values[i + 3] = 0;
     }
@@ -562,6 +635,7 @@ export async function benchmarkC5Impact({
     ).join("");
     return {
       ...result,
+      ...(mesh.balls ? { miss } : {}),
       trace,
       copies,
       loaded,

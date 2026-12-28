@@ -337,7 +337,7 @@ export interface C5ImpactSample {
   peakCorrection: number;
   /** Largest per-shell momentum residual normalized by incoming momentum. */
   momentumError: number;
-  /** Largest per-shell kinetic plus elastic energy / incoming kinetic energy. */
+  /** Largest per-shell mechanical energy (including loose bodies when present) / incoming kinetic energy. */
   energyRatio: number;
   /** Active tile-equivalent substeps, independent of workgroup packing. */
   solves: number;
@@ -372,3 +372,17 @@ export function benchmarkC5Impact(options?: {
   reference?: boolean;
   onProgress?: (progress: BenchmarkProgress) => void;
 }): Promise<C5ImpactBenchmark>;
+
+export type C5RigidSample = C5ImpactSample & Record<
+  `${"primary"|"secondary"}${"X"|"Y"|"Z"|"SpeedPeak"|"FloorImpulses"|"ShellHits"|"PairHits"|"Depth"|"SpinPeak"|"AngleTravel"}`, number>;
+export interface C5RigidBenchmark extends Omit<C5ImpactBenchmark,"work"|"trace"> {
+  miss: boolean;
+  work: C5RigidSample;
+  trace: C5RigidSample[];
+}
+/** Two loose rolling masses and one deformable shell. Set miss to move both out of reach. */
+export function benchmarkC5RigidImpact(options?: {
+  miss?: boolean;
+  reference?: boolean;
+  onProgress?: (progress: BenchmarkProgress) => void;
+}): Promise<C5RigidBenchmark>;

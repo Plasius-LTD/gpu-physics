@@ -4,6 +4,7 @@ import {
   benchmarkVoxelIslands,
   benchmarkVoxelLattice,
   benchmarkC5Impact,
+  benchmarkC5RigidImpact,
   verifyPhysicsScenes,
   STEP,
   type Vec3,
@@ -28,6 +29,7 @@ async function review() {
   }
   console.log((await benchmarkVoxelLattice()).work.peakSoftStrain);
   console.log((await benchmarkC5Impact({copies: 2, loadedFraction: .5})).trace[0].momentumError);
+  console.log((await benchmarkC5RigidImpact({miss:false})).trace[0].secondarySpinPeak);
   const scaled = await benchmarkVoxelIslands({cells: 256, loadedFraction: 0.25});
   console.log(scaled.work.refinedCellTicks);
   const report = await benchmarkPhysicsScene("closed", {

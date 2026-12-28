@@ -85,3 +85,48 @@ test("each undirected edge owns a single slot read with opposite signs", () => {
   );
   assert.ok(signs.every((s) => s.length === 2 && s[0] === -s[1]));
 });
+
+test("rolling impact rejects phantom transfers and spin without torque", async () => {
+  const { benchmarkC5RigidImpact } = await import("../src/scenes.js");
+  await assert.rejects(benchmarkC5RigidImpact({ miss: 42 }), /workload/);
+  const { rigidSetup, auditRigid } =
+    await import("../src/scenes/rigid-impact.js");
+  const mesh = impactMesh();
+  rigidSetup(mesh, false);
+  const a = mesh.balls.slice();
+  const check = () => auditRigid(a, [0, 0, 0], 0, false, 480);
+  assert.throws(check, /transfer/);
+  a[8] = 1;
+  assert.throws(check, /torque/);
+  a[8] = 0;
+  a[15] = 0;
+  assert.throws(check, /orientation/);
+});
+
+test("rigid audit checks both endpoints, rest control and kinetic energy", async () => {
+  const { rigidSetup, auditRigid } =
+    await import("../src/scenes/rigid-impact.js");
+  const mesh = impactMesh();
+  rigidSetup(mesh, true);
+  const state = mesh.balls.slice(),
+    p = [0, 0, 0];
+  assert.equal(auditRigid(state, p, 0, true, 480).energy, 0);
+  assert.deepEqual(p, [0, 0, 0]);
+  state[11] = 1;
+  assert.throws(
+    () => auditRigid(state, p, 0, true, 480),
+    /Unexpected transfer/,
+  );
+  state[21] = 1;
+  assert.throws(() => auditRigid(state, p, 0, false, 10), /Nonreciprocal/);
+  state[53] = 1;
+  state[20] = 1;
+  assert.throws(() => auditRigid(state, p, 0, false, 10), /Nonreciprocal/);
+  state[4] = 2;
+  state[36] = -1;
+  const momentum = [0, 0, 0];
+  assert.equal(auditRigid(state, momentum, 1, false, 10).energy, 76);
+  assert.deepEqual(momentum, [58, 0, 0]);
+  state[22] = 0.03;
+  assert.throws(() => auditRigid(state, p, 1, false, 10), /overlap/);
+});

@@ -96,7 +96,9 @@ function noOpDevice(t, markers = false) {
       dispatches++;
     },
     dispatchWorkgroupsIndirect(args, offset) {
-      if(args.size===24){
+      if(args.size===36){
+        assert.equal(offset,{evaluate:0,advance:12,exchange:24}[this.entry.name]);
+      }else if(args.size===24){
         assert.equal(offset,this.entry.name==="evaluate"?0:12);
       }else{
         assert.equal(offset, 0);
@@ -423,4 +425,20 @@ test("full crash entry keeps D's physically qualified WGSL separate from the str
   } finally {
     session.dispose();
   }
+});
+
+test("rigid exchange runs between every frozen evaluation and gather, leaving M unchanged",async(t)=>{
+ const {benchmarkC5Impact,benchmarkC5RigidImpact}=await import("../src/scenes.js");
+ const {createHash}=await import("node:crypto");
+ const {calls,device}=noOpDevice(t);
+ device.queue.onSubmittedWorkDone=async()=>{};
+ device.createComputePipelineAsync=async({compute})=>({name:compute.entryPoint,getBindGroupLayout(){}});
+ const create=device.createShaderModule;
+ let digest;
+ device.createShaderModule=d=>{digest=createHash("sha256").update(d.code).digest("hex");return create(d)};
+ await assert.rejects(benchmarkC5RigidImpact(),/clock/);
+ assert.equal(calls.groups.length,970);
+ calls.groups.forEach(([pipeline],i)=>assert.equal(pipeline.name,i%97?["evaluate","exchange","advance"][(i%97-1)%3]:"classify"));
+ await assert.rejects(benchmarkC5Impact(),/clock/);
+ assert.equal(digest,"6b1d1cd7a6da2d0a91cbb268e6ad67aff158b0e3cdec447d63e3109f9cb40a0c");
 });

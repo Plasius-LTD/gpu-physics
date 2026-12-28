@@ -72,3 +72,10 @@ must agree with the owner. Dispatch order separates force evaluation from
 integration. Compact whole shells conservatively against the known platen
 over a frame. The additional dependency between passes may cost more under
 full load. Measure that cost separately from idle work elimination.
+
+N keeps moving contact opt-in. A separate GPU exchange between canonical
+bond evaluation and cell gather owns each sphere pair once. It freezes both
+endpoints and reduces cell impulses before updating loose transforms. This
+adds a dispatch per active substep and bounds the experiment to one shell
+of at most 256 cells. It avoids cross-workgroup float atomics and leaves
+the M and D pipelines unchanged. See the moving-contact fixture in the design.
