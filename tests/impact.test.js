@@ -538,3 +538,50 @@ test("cosmetic surfaces respect octant bounds and the ledger records both disagr
  cells[1].p=[.9,0,0];inspectSiblings(mesh,state,4);
  assert.equal(siblings.both,1);
 });
+
+test("interior and exterior sphere witnesses use signed octant exits",async()=>{
+ const {ballOctant}=await import("../src/scenes/fragment-oracle.js");
+ for(const [x,d] of [[.001,.011],[-.001,.009],[-.011,-.001],[0,.01]]){
+  const a={p:Array(3).fill(.0575),v:[0,0,0],r:.0575,m:2};
+  const b={p:[x,.02,.03],v:[0,0,0],r:.01,m:1};
+  const w=ballOctant(a,b,7);
+  assert.ok(Math.abs(w.gap+d)<1e-9);
+  assert.equal(w.normal[0],-1);
+  assert.equal(w.impulse>0,d>0);
+  assert.ok(Number.isFinite(w.impulse));
+ }
+});
+test("clipped response rejects tangencies and separates opposite octants",async()=>{
+ const {siblingContact}=await import("../src/scenes/strike-check.js");
+ const a=[-.5,-.5,-.5];
+ for(const [x,d] of [[.5,0],[.4,.1],[-1.4,.1],[-1.51,0]]){
+  const b=[x,-.5,-.5],w=siblingContact(a,b,.5,0,1);
+  assert.ok(Math.abs(w.depth-d)<1e-9);
+  if(d)assert.equal(w.normal[0],x>0?1:-1);
+ }
+});
+
+test("pair ledger rejects lost contacts and spurious GPU detections",async()=>{
+ const {inspectSiblings}=await import("../src/scenes/strike-check.js");
+ const cells=Array.from({length:8},(_,id)=>({id,r:.5,p:[id*10,0,0]}));
+ const state=new Float32Array(256),siblings={both:0,octantOnly:0,sphereOnly:0,examples:{}};
+ const mesh={cells,rig:{cabin:{first:0}},fragments:{siblings}};
+ assert.throws(()=>inspectSiblings(mesh,state,1,0),/Missing pair/);
+ assert.throws(()=>inspectSiblings(mesh,state,1,0x30000001),/mask mismatch/);
+ cells[1].p=[.9,.6,0];
+ assert.throws(()=>inspectSiblings(mesh,state,1,0x30000000),/mask mismatch/);
+ inspectSiblings(mesh,state,1,0x30000001);
+ assert.equal(siblings.octantOnly,1);
+});
+
+test("geometry audit catches velocity signs, missing contacts and bad normals",async()=>{
+ const {auditGeometry}=await import("../src/scenes/strike-check.js");
+ const input=new Float32Array([.9,0,0,1,1.1,0,0,1]);
+ const out=new Float32Array(32);
+ out.set([-2.112,0,0,.011,-1.728,0,0,.009]);
+ out[12]=-out[0]/2;out[16]=-out[4]/2;out.set([1,0,0,.1],24);
+ assert.equal(auditGeometry(input,out).hits,1);
+ for(const [k,x] of [[0,NaN],[12,0],[24,-1],[27,0],[31,.02]]){
+  const bad=out.slice();bad[k]=x;assert.throws(()=>auditGeometry(input,bad));
+ }
+});

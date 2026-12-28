@@ -1,4 +1,4 @@
-import { matchStrike } from "./strike-check.js";
+import { auditGeometry, matchStrike } from "./strike-check.js";
 import { verifyStrikeReport } from "./fragment-oracle.js";
 import { gridShader, gridReadback } from "./cabin-grid.js";
 import { observeFragments, subdivisionControl } from "./fragment-audit.js";
@@ -617,7 +617,10 @@ function engine(device, pipe, mesh, copies, loaded, reference, work, trace) {
     const replicas = mesh.replicas ?? 1;
     const rows = mesh.grid ? replicas : 1;
     const originalN = mesh.balls && !mesh.journal;
-    const snapshotSize = mesh.fragments ? mesh.cells.length * 128 + 264 : 0;
+    const snapshotExtra = mesh.rig?.cabin?.clipped ? 272 : 264,
+      snapshotSize = mesh.fragments
+        ? mesh.cells.length * 128 + snapshotExtra
+        : 0;
     const staging = buffer(
       size * replicas + snapshotSize * 32 + (originalN ? 32 * 256 : 0),
       COPY_DST | MAP_READ,
@@ -846,14 +849,14 @@ function engine(device, pipe, mesh, copies, loaded, reference, work, trace) {
                   0,
                   staging,
                   offset,
-                  snapshotSize - 264,
+                  snapshotSize - snapshotExtra,
                 );
                 encoder.copyBufferToBuffer(
                   read[4],
                   98 * 8,
                   staging,
-                  offset + snapshotSize - 264,
-                  8,
+                  offset + snapshotSize - snapshotExtra,
+                  snapshotExtra - 256,
                 );
                 encoder.copyBufferToBuffer(
                   read[3],
@@ -1116,8 +1119,11 @@ async function runImpact(
       mesh.rig.cabin.strike =
         recording?.strike === true || strikeSchedule !== undefined;
       if (mesh.rig.cabin.strike)
-        mesh.rig.cabin.siblings =
-          (recording?.response ?? strikeSchedule) === "supported";
+        mesh.rig.cabin.siblings = ["supported", "clipped"].includes(
+          recording?.response ?? strikeSchedule,
+        );
+      mesh.rig.cabin.clipped =
+        (recording?.response ?? strikeSchedule) === "clipped";
       mesh.fragments = recording?.fragments;
       if (mesh.fragments) {
         const ids = [34, 283];
@@ -1556,7 +1562,7 @@ async function auditedStrike(
 ) {
   if (
     typeof reference !== "boolean" ||
-    !["original", "supported"].includes(response)
+    !["original", "supported", "clipped"].includes(response)
   )
     throw new RangeError("Invalid debris reference or response");
   const report = await fragmentRun(
@@ -1708,4 +1714,94 @@ export async function diagnoseC5Grid({
     split: { stateSha256: even.stateSha256, trace: split },
     intact: { stateSha256: digest, trace: intact },
   };
+}
+
+// Invoke the actual narrow phase on controlled inputs outside all timings.
+export async function verifyC5ClippedContacts() {
+  const mesh = impactMesh(true, cabinOptions(true, "combined"));
+  Object.assign(mesh.rig.cabin, {
+    strike: true,
+    clipped: true,
+    octants: true,
+    supported: true,
+    siblings: true,
+  });
+  const { device } = await requestSceneDevice(false);
+  const buffers = [];
+  try {
+    const code =
+      shader(true, false, mesh.rig) +
+      `
+ @compute @workgroup_size(64) fn geometry(@builtin(global_invocation_id) id:vec3u){
+ let k=id.x;
+ if(k<3u){
+  var b:Ball;
+  b.p=vec4f(array<f32,3>(.001,-.001,-.011)[k],.02,.03,.01);
+  b.v.w=1.;
+  let f=fragmentBall(firstChild+7u,vec4f(.0575),vec4f(0,0,0,2),b);
+  kick[k]=f;
+  kick[3u+k]=vec4f(-f.xyz/2.,0);
+ }
+ let p=nodes[k];
+ let hit=clippedPair(vec3f(0),p.xyz,.5,u32(p.w)/8u,u32(p.w)%8u);
+ kick[k+6u]=hit;
+ }`;
+    const module = device.createShaderModule({ code });
+    const pipe = await device.createComputePipelineAsync({
+      layout: "auto",
+      compute: { module, entryPoint: "geometry" },
+    });
+    const { STORAGE, COPY_SRC, COPY_DST, UNIFORM, MAP_READ } = GPUBufferUsage;
+    const alloc = (size, usage, data) => {
+      const b = device.createBuffer({ size, usage });
+      buffers.push(b);
+      if (data) device.queue.writeBuffer(b, 0, data);
+      return b;
+    };
+    const input = new Float32Array(28 * 64 * 4);
+    let index = 0;
+    for (let i = 0; i < 8; i++)
+      for (let j = i + 1; j < 8; j++)
+        for (let v = 0; v < 64; v++)
+          input.set(
+            [0, 1, 2]
+              .map((k) => (((v >> (k * 2)) & 3) - 1.5) * 0.54)
+              .concat(i * 8 + j),
+            index++ * 4,
+          );
+    const params = new Float32Array(12);
+    params[6] = 1 / 1920;
+    const size = input.byteLength + 96;
+    const out = alloc(size, STORAGE | COPY_SRC),
+      read = alloc(size, MAP_READ | COPY_DST);
+    const bindings = [
+      alloc(input.byteLength, STORAGE | COPY_DST, input),
+      alloc(48, UNIFORM | COPY_DST, params),
+      out,
+    ];
+    const group = device.createBindGroup({
+      layout: pipe.getBindGroupLayout(0),
+      entries: [2, 5, 10].map((binding, i) => ({
+        binding,
+        resource: { buffer: bindings[i] },
+      })),
+    });
+    const enc = device.createCommandEncoder(),
+      pass = enc.beginComputePass();
+    pass.setPipeline(pipe);
+    pass.setBindGroup(0, group);
+    pass.dispatchWorkgroups(28);
+    pass.end();
+    enc.copyBufferToBuffer(out, 0, read, 0, size);
+    device.queue.submit([enc.finish()]);
+    await read.mapAsync(GPUMapMode.READ);
+    try {
+      return auditGeometry(input, new Float32Array(read.getMappedRange()));
+    } finally {
+      read.unmap();
+    }
+  } finally {
+    for (const b of buffers) b.destroy();
+    device.destroy();
+  }
 }

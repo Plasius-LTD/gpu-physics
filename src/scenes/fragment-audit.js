@@ -1,4 +1,4 @@
-import { inspectSiblings } from "./strike-check.js";
+import { siblingContact, inspectSiblings } from "./strike-check.js";
 import { transferOracle } from "./fragment-oracle.js";
 // Geometry only. No integration or correction on the host.
 export function subdivisionControl() {
@@ -45,6 +45,11 @@ function pair(mesh, state, i, j) {
     centre = point(mesh, state, j),
     b = clipped ? closestOctant(a, centre, mesh.cells[j].r, j - first) : centre,
     length = distance(a, b);
+  if (mesh.rig.cabin.clipped && i >= first)
+    return {
+      ...siblingContact(a, centre, f(mesh.cells[i].r), i - first, j - first),
+      support: [surface(mesh, state, i), surface(mesh, state, j)],
+    };
   const gap = clipped
     ? length - f(mesh.cells[i].r)
     : length - f(f(mesh.cells[i].r) + f(mesh.cells[j].r));
@@ -143,7 +148,8 @@ export function observeFragments(mesh, samples, final, row) {
   if (!row.releaseSubstep && !mesh.fragments.transfer) return;
   const report = mesh.fragments,
     size = mesh.cells.length * 32,
-    span = size + 2 + (report.transfer ? 64 : 0);
+    extra = mesh.rig.cabin.clipped ? 4 : 2,
+    span = size + extra + (report.transfer ? 64 : 0);
   for (let j = 0; j < 32; j++) {
     const step = (row.ticks - 2) * 16 + j + 1;
 
@@ -154,7 +160,7 @@ export function observeFragments(mesh, samples, final, row) {
     const after =
       j === 31 ? final : samples.subarray(offset + span, offset + span + size);
     if (report.transfer) {
-      const b = samples.subarray(offset + size + 2, offset + span);
+      const b = samples.subarray(offset + size + extra, offset + span);
       transferOracle(
         mesh,
         step,
@@ -167,7 +173,18 @@ export function observeFragments(mesh, samples, final, row) {
     }
     if (!row.releaseSubstep || step < row.releaseSubstep) continue;
     if (report.siblings) {
-      inspectSiblings(mesh, before, step);
+      inspectSiblings(
+        mesh,
+        before,
+        step,
+        extra === 4
+          ? new Uint32Array(
+              samples.buffer,
+              samples.byteOffset + 4 * (offset + size + 3),
+              1,
+            )[0]
+          : undefined,
+      );
       const r = report.siblings;
       const a = mesh.rig.cabin.first + 2,
         b = a + 1;

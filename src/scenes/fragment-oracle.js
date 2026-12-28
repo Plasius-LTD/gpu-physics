@@ -74,7 +74,9 @@ export function transferOracle(mesh, step, state, next, old, b) {
     let octant = null;
     if (i >= first) {
       const q = closestOctant(secondary.p, body.p, body.r, i - first);
-      octant = sphereWitness({ ...body, p: q, r: 0 }, secondary);
+      octant = mesh.rig.cabin.clipped
+        ? ballOctant(body, secondary, i - first)
+        : sphereWitness({ ...body, p: q, r: 0 }, secondary);
     }
     const w = (mesh.rig.cabin.strike && octant) || sphere;
     if (w.impulse > 0)
@@ -152,4 +154,35 @@ export function verifyStrikeReport(report) {
       { fragmentEvidence: { ...report, accepted: false } },
     );
   return report;
+}
+
+export function ballOctant(a, b, bits) {
+  const sign = xyz.map((k) => (bits & (1 << k) ? 1 : -1));
+  const local = xyz.map((k) => (b.p[k] - a.p[k]) * sign[k] + a.r);
+  const len = Math.hypot(...local),
+    cap = 2 * a.r - len;
+  if (Math.min(...local, cap) < 0) {
+    const p = closestOctant(b.p, a.p, a.r, bits);
+    return {
+      ...sphereWitness({ ...a, p, r: 0 }, b),
+      gap: Math.hypot(...p.map((x, k) => x - b.p[k])) - b.r,
+    };
+  }
+  const exit = Math.min(cap, ...local),
+    axis = local.indexOf(exit);
+  const normal = xyz.map((k) =>
+    axis < 0 ? (sign[k] * local[k]) / len : k === axis ? -sign[k] : 0,
+  );
+  const depth = b.r + exit,
+    rate = dot(
+      b.v.map((x, k) => x - a.v[k]),
+      normal,
+    );
+  return {
+    gap: -depth,
+    depth,
+    normal,
+    rate,
+    impulse: Math.max(0, 0.15 * 1920 * depth - rate) / (1 / a.m + 1 / b.m),
+  };
 }

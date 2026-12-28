@@ -8,6 +8,8 @@
 
 ## [Unreleased]
 
+- Add opt-in clipped sibling contacts, signed fragment exits and GPU geometry controls (#48).
+
 - Add verified direct-strike replay, independent resident timing and sibling geometry controls (#48).
 - Attribute fragment impulses and sibling compression from GPU samples and add a separate direct debris strike fixture (#48).
 

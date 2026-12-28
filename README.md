@@ -466,3 +466,12 @@ its digest and 240 physical rows match. Use `{reference:true}` for
 exhaustive contacts. The independent `{response:"supported"}` sibling
 experiment retains the strike requirements. See `audit.siblings` for
 geometric disagreements between spherical and clipped contacts.
+
+Run `await verifyC5ClippedContacts()` for isolated GPU checks. The
+experimental `{response:"clipped"}` strike path resolves siblings as
+axis-aligned octants and uses a signed nearest exit for an embedded ball.
+Use the earlier responses only as baselines for this fixture. They use
+spherical siblings and assume sphere centres stay outside the solid.
+The clipped solver can change the first striker. A different first
+fragment rejects the original test and returns diagnostic evidence via
+`error.fragmentEvidence`. No timing or accepted replay is implied.

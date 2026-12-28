@@ -498,7 +498,7 @@ export function diagnoseC5Fragments(options?:{mode?:"baseline"|"wall"|FragmentLa
  peak:number;records:C5FragmentWitness[];birth:C5FragmentWitness;
  surface:{jump:number;nearest:null|{ids:number[];gap:number;previous:number;sphereGap:number}};
  probe:number[];
- siblings:{both:number;sphereOnly:number;octantOnly:number;examples:Partial<Record<"sphereOnly"|"octantOnly",{step:number;ids:number[];a:Vec3;b:Vec3;r:number}>>;ids:number[];touches:number;platen:number;peak:number;witness:C5SiblingEvent|null;releaseWindow:C5SiblingEvent[]};
+ siblings:{pairChecks?:number;detected?:number;boundary?:number;both:number;sphereOnly:number;octantOnly:number;examples:Partial<Record<"sphereOnly"|"octantOnly",{step:number;ids:number[];a:Vec3;b:Vec3;r:number}>>;ids:number[];touches:number;platen:number;peak:number;witness:C5SiblingEvent|null;releaseWindow:C5SiblingEvent[]};
  transfer:{steps:number;tested:number;hits:number;maxError:number;records:C5StrikeEvent[]};
  pinned:{ids:number[];touches:number;corner:number;peak:number;witness:null|{step:number;age:number;pre:C5FragmentGeometry;post:C5FragmentGeometry}};
  mode:"baseline"|"wall"|FragmentLaw;reference:boolean;adapter:AdapterDetails;software:boolean;
@@ -517,9 +517,10 @@ export type GridMode=`grid-${FragmentLaw}`|"grid"|"grid-fused"|"grid-mask"|"grid
 export function profileC5Grid(options?:{mode?:GridMode;replicas?:1|2|4|8|16|32|64;split?:boolean;reference?:boolean}):Promise<Pick<CabinRecording,"adapter"|"software"|"reference"|"split"|"stages"|"stateSha256">&{mode:GridMode;replicas:number;trace:C5CabinFrame[]}>;
 
 /** Separate direct debris fixture with clipped vehicle and ball contacts. */
-export function verifyC5DebrisStrike(options?:StrikeOptions):Promise<Omit<Awaited<ReturnType<typeof diagnoseC5Fragments>>,"mode">&{mode:"debris-strike";response:"original"|"supported"}>;
+export function verifyC5DebrisStrike(options?:StrikeOptions):Promise<Omit<Awaited<ReturnType<typeof diagnoseC5Fragments>>,"mode">&{mode:"debris-strike";response:"original"|"supported"|"clipped"}>;
 
-export interface StrikeOptions {reference?:boolean;response?:"original"|"supported"}
+export interface StrikeOptions {reference?:boolean;response?:"original"|"supported"|"clipped"}
 export type StrikeAudit=Omit<Awaited<ReturnType<typeof verifyC5DebrisStrike>>,"trace">;
 export function captureC5DebrisStrike(options?:StrikeOptions):Promise<Omit<CabinRecording,"mode">&{mode:"debris-strike";audit:StrikeAudit}>;
 export function benchmarkC5DebrisStrike(options?:StrikeOptions&{onProgress?:(progress:BenchmarkProgress)=>void}):Promise<Omit<C5CabinBenchmark,"mode">&{mode:"debris-strike";audit:StrikeAudit}>;
+export function verifyC5ClippedContacts():Promise<{impulses:{depth:number;x:number}[];pairs:number;hits:number}>;

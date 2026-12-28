@@ -169,3 +169,7 @@ with no general option for disabling transfer checks.
 ### Direct strike evidence
 
 Keep diagnostic readbacks outside resident timing. Require agreement with the independently reconstructed impulses via matching physical trace and final state. Expose supported sibling response only by explicit selection. A local improvement can increase the maximum elsewhere. Render the recorded clipped surfaces and disclose the remaining spherical sibling approximation.
+
+### Opt-in clipped siblings
+
+Keep clipped sibling geometry separate from the two historical responses. The recorded mask is generated before impulse filtering and checked against an independent minimax intersection oracle. Preserve the existing first-striker and transfer gates. See [geometry, limitations and controls](../design/clipped-debris.md).

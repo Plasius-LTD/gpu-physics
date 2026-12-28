@@ -250,7 +250,7 @@ function load(r) {
   data = r;
   $("strike").hidden=$("track").hidden=!r.audit;
   $("view").value="cut";
-  $("geometry").textContent=r.audit?"Clipped fragments · spherical sibling contacts":"Spherical proxies";
+  $("geometry").textContent=r.audit?.response==="clipped"?"Clipped sibling contacts":r.audit?"Clipped fragments · spherical sibling contacts":"Spherical proxies";
   document.querySelector("h1").textContent=r.audit?"Debris strike":"Cabin impact";
   frame = 0;
   $("source").textContent = [

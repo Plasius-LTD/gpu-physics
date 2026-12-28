@@ -1,3 +1,4 @@
+import { interiorBall } from "./fragment-contact.js";
 import { partitions } from "./cabin-partitions.js";
 import { releaseShader, contactShader, gatherShader } from "./cabin.js";
 // Two solid spheres on a rough floor. Only the first lies in the shell sweep.
@@ -100,8 +101,13 @@ ${
  let projection=local*min(1.,(2.*p.w)/max(length(local),1e-8));
  let delta=fromCentre-signAxis*projection;
  if(dot(delta,delta)>=b.p.w*b.p.w){return vec4f(0);}
- let dist=length(delta);let n=delta/max(dist,1e-7);
- let depth=b.p.w-dist;
+ let dist=length(delta);${
+   rig.cabin.clipped
+     ? `var n=delta/max(dist,1e-7);
+ var depth=b.p.w-dist;${interiorBall}`
+     : `let n=delta/max(dist,1e-7);
+ let depth=b.p.w-dist;`
+ }
  let rate=dot(b.v.xyz-v.xyz,n);
  let impulse=max(0.0,.15*depth/u.dt-rate)/(1.0/v.w+1.0/b.v.w);
  return vec4f(impulse*n,depth);
@@ -191,7 +197,7 @@ ${rig?.cabin ? " if(i<u.cells){kick[i]=vec4f(0);}" : ""} if(i<u.cells${rig?.cabi
   cb.w=select(0.,1.,dot(cb.xyz,cb.xyz)>0.);
   kick[i]=ca+cb;${rig?.cabin ? "kick[i]+=vec4f(localContacts(i),0.);" : ""}${rig ? "kick[i]+=vec4f(neckImpulse(i),0);" : ""}
  }
-${rig?.cabin ? gatherShader : ""} primary[i]=ca;secondary[i]=cb;
+${rig?.cabin ? gatherShader + (rig.cabin.clipped ? "if(i==0u){ledger[99].y=bitcast<f32>(0x30000000u|atomicLoad(&pairBits));}" : "") : ""} primary[i]=ca;secondary[i]=cb;
  storageBarrier();
 ${
   legacy

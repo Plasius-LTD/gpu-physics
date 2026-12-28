@@ -1,5 +1,7 @@
 import {
   octantContact,
+  clippedPairs,
+  clippedContact,
   supportedImpulse,
   siblingImpulse,
 } from "./fragment-contact.js";
@@ -98,12 +100,13 @@ export function contactShader({
   octants,
   supported,
   siblings,
+  clipped,
   partitioned,
 }) {
   const target = partitioned ? "transfer." : "";
   const index = (i) => (partitioned ? "sourceOf(" + i + ")" : i);
   return `
-const person=${start}u;
+${clipped ? clippedPairs : ""}const person=${start}u;
 const links=array<vec3f,14>(${capsules.map(([a, b, r]) => "vec3f(" + a + ".," + b + ".," + r + ")").join(",")});
 ${
   sparse || masked
@@ -159,7 +162,9 @@ fn pointContact(i:u32,a:u32,b:u32,r:f32,kind:u32)->vec3f{
  if(kind==1u&&(t<=0.||t>=1.)){return vec3f(0);}
 ${
   octants
-    ? octantContact
+    ? clipped
+      ? clippedContact
+      : octantContact
     : ` let delta=p+t*line-x;
  if(dot(delta,delta)>=extent*extent){return vec3f(0);}
  let dist=length(delta);let n=delta/max(dist,1e-7);
