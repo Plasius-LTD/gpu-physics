@@ -36,3 +36,20 @@ export const supportedImpulse = /* wgsl */ `
   }
  }
 `;
+
+// Sibling contacts can be blocked at either end. The pair receives
+// equal and opposite impulses. Only directions pushed into a support
+// lose mobility. A given normal component can be blocked at one end.
+export const siblingImpulse = /* wgsl */ `
+ if(kind==2u&&i>=firstChild){
+  let shift=u.speed*((pose[0].z+state[i].v.w)*u.dt);
+  let right=vec2<bool>(n.x>0. && p.x+shift+r>=u.wall-.00002,n.y<0. && p.y<=r+.00002);
+  let left=vec2<bool>(n.x<0. && x.x+shift+radius(i)>=u.wall-.00002,n.y>0. && x.y<=radius(i)+.00002);
+  if(any(left)||any(right)){
+   let freeA=vec3f(select(n.xy,vec2f(0),left),n.z);
+   let freeB=vec3f(select(n.xy,vec2f(0),right),n.z);
+   let effective=dot(freeA,freeA)/nodes[i].y+dot(freeB,freeB)/nodes[a].y;
+   j=.7*max(0.,min(3.,.25*depth/u.dt)-dot(v,n))/effective;
+  }
+ }
+`;

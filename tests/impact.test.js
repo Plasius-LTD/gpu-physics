@@ -437,3 +437,60 @@ test("octant union preserves shell clearance for axes, edges, diagonal and off-a
    }
  }
 });
+
+test("sphere contact oracle distinguishes tangency, separation, compression and moving support",async()=>{
+ const {sphereWitness}=await import("../src/scenes/fragment-oracle.js");
+ const ball={p:[1,0,0],v:[0,0,0],r:.5,m:2};
+ const body={p:[0,0,0],v:[1,0,0],r:.5,m:2};
+ assert.equal(sphereWitness(body,ball).impulse,0);
+ body.p[0]=-.125;
+ assert.equal(sphereWitness(body,ball).impulse,0);
+ body.p[0]=.125;
+ const hit=sphereWitness(body,ball);
+ assert.equal(hit.depth,.125);
+ assert.equal(hit.rate,-1);
+ assert.equal(hit.impulse,37);
+ assert.deepEqual(hit.normal,[1,0,0]);
+ ball.v[0]=40;
+ assert.equal(sphereWitness(body,ball).impulse,0);
+ ball.v[0]=1;
+ assert.equal(sphereWitness(body,ball).impulse,36);
+});
+
+test("direct-strike fixture requires actual released debris, prior pair and independent momentum",async()=>{
+ const {verifyStrikeReport}=await import("../src/scenes/fragment-oracle.js");
+ const event={id:288,material:"micro",cellHits:1,rate:-1,octantDepth:.001,impulse:.2};
+ const r={birth:{substep:30},trace:Array.from({length:240},(_,i)=>({ticks:2*(i+1),secondaryPairHits:1,secondaryShellHits:1})),transfer:{steps:7680,hits:1,maxError:0,records:[{step:200,events:[event]}]}};
+ assert.equal(verifyStrikeReport(r),r);
+ for(const mutate of [x=>x.transfer.steps--,x=>x.transfer.records.length=0,x=>x.transfer.maxError=.002,x=>x.trace.forEach(t=>t.secondaryPairHits=0),x=>x.birth.substep=201,x=>x.transfer.records[0].events[0].octantDepth=0,x=>x.transfer.records[0].events[0].id=34,x=>x.transfer.records[0].events[0].rate=1]){
+  const x=structuredClone(r);mutate(x);
+  assert.throws(()=>verifyStrikeReport(x),/debris strike/);
+ }
+});
+
+test("substep contact reconstruction rejects both omitted and invented impulses",async()=>{
+ const {transferOracle}=await import("../src/scenes/fragment-oracle.js");
+ const mesh={cells:[{id:1,p:[0,0,0],m:2,r:.5}],rig:{cabin:{first:1,parent:1}},fragments:{transfer:{tested:0,steps:0,hits:0,maxError:0,records:[]}}};
+ const a=new Float32Array(32),next=a.slice(),b=new Float32Array(64);
+ b.set([.875,0,0,.5,0,0,0,2],32);b[0]=10;b[7]=1;
+ a[4]=-9;
+ assert.throws(()=>transferOracle(mesh,1,a,next,b,b),/count disagreement/);
+ const updated=b.slice();updated[52]=1;next[31]=1;
+ assert.throws(()=>transferOracle(mesh,1,a,next,b,updated),/momentum disagreement/);
+ updated[36]=18.5;
+ transferOracle(mesh,1,a,next,b,updated);
+ assert.equal(mesh.fragments.transfer.maxError,0);
+ b[32]=2;
+ assert.throws(()=>transferOracle(mesh,1,a,next,b,updated),/count disagreement/);
+});
+
+test("later secondary impulses must still be released children and first impact must be 288",async()=>{
+ const {verifyStrikeReport}=await import("../src/scenes/fragment-oracle.js");
+ const event={material:"micro",cellHits:1,rate:-1,octantDepth:.001,impulse:.2};
+ const r={birth:{substep:30},trace:Array.from({length:240},(_,i)=>({ticks:2*(i+1),secondaryPairHits:1,secondaryShellHits:2})),transfer:{steps:7680,hits:2,maxError:0,records:[{step:200,events:[{id:288,...event}]},{step:220,events:[{id:283,...event}]}]}};
+ assert.equal(verifyStrikeReport(r),r);
+ r.transfer.records[1].events[0].id=280;
+ assert.throws(()=>verifyStrikeReport(r),/debris strike/);
+ r.transfer.records[1].events[0].id=288;r.transfer.records[0].events[0].id=283;
+ assert.throws(()=>verifyStrikeReport(r),/debris strike/);
+});

@@ -154,3 +154,14 @@ geometry from the support response. Evaluate both inside the package
 GPU solver and independently reconstruct the birth clearance and
 tracked-pair depth from diagnostic GPU snapshots. Test new laws against
 the matching grid and exhaustive schedules before physical comparison.
+
+### Independent fragment contact checks (#48)
+
+Collect post-exchange rigid state during the existing substep diagnostic.
+The previous substep supplies the frozen incoming sphere state. The
+package reconstructs geometric overlap and normal velocity and compares
+the predicted impulse with the observed change in momentum after
+subtracting support, gravity and sphere-pair impulses. This is a
+read-only diagnostic. The original benchmark retains its zero direct-hit
+requirement. A separate fixed fixture tests an affirmative debris strike,
+with no general option for disabling transfer checks.

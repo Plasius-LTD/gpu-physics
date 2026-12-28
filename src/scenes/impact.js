@@ -1,3 +1,4 @@
+import { verifyStrikeReport } from "./fragment-oracle.js";
 import { gridShader, gridReadback } from "./cabin-grid.js";
 import { observeFragments, subdivisionControl } from "./fragment-audit.js";
 import { firstCabinDelta, recordCabin } from "./cabin-replay.js";
@@ -443,6 +444,7 @@ export function auditImpact(
         mesh.miss,
         ticks,
         ledger,
+        mesh.rig?.cabin?.strike,
       );
       energy += result.energy;
       fields = result.fields;
@@ -614,7 +616,7 @@ function engine(device, pipe, mesh, copies, loaded, reference, work, trace) {
     const replicas = mesh.replicas ?? 1;
     const rows = mesh.grid ? replicas : 1;
     const originalN = mesh.balls && !mesh.journal;
-    const snapshotSize = mesh.fragments ? mesh.cells.length * 128 + 8 : 0;
+    const snapshotSize = mesh.fragments ? mesh.cells.length * 128 + 264 : 0;
     const staging = buffer(
       size * replicas + snapshotSize * 32 + (originalN ? 32 * 256 : 0),
       COPY_DST | MAP_READ,
@@ -843,14 +845,21 @@ function engine(device, pipe, mesh, copies, loaded, reference, work, trace) {
                   0,
                   staging,
                   offset,
-                  snapshotSize - 8,
+                  snapshotSize - 264,
                 );
                 encoder.copyBufferToBuffer(
                   read[4],
                   98 * 8,
                   staging,
-                  offset + snapshotSize - 8,
+                  offset + snapshotSize - 264,
                   8,
+                );
+                encoder.copyBufferToBuffer(
+                  read[3],
+                  0,
+                  staging,
+                  offset + snapshotSize - 256,
+                  256,
                 );
                 pass = encoder.beginComputePass();
               }
@@ -996,7 +1005,7 @@ export async function benchmarkC5RigidImpact({
 export async function diagnoseC5GroundTorque({ reference = false } = {}) {
   return runImpact({ reference }, false, true);
 }
-const laws = ["octants", "support", "combined"];
+const laws = ["octants", "support", "combined", "siblings"];
 const gridModes = [
   ...laws.map((l) => "grid-" + l),
   "grid",
@@ -1083,7 +1092,10 @@ async function runImpact(
       mesh.grid = mesh.rig.cabin.grid = gridModes.includes(coupled.mode);
       const law = coupled.mode.replace(/^grid-/, "");
       mesh.rig.cabin.octants = ["octants", "combined"].includes(law);
-      mesh.rig.cabin.supported = ["support", "combined"].includes(law);
+      mesh.rig.cabin.siblings = law === "siblings";
+      mesh.rig.cabin.supported = ["support", "combined", "siblings"].includes(
+        law,
+      );
       mesh.mixed = recording?.mixed;
       mesh.clock = mesh.rig.cabin.clock = ["grid-clock", "grid-fast"].includes(
         coupled.mode,
@@ -1099,11 +1111,27 @@ async function runImpact(
         mesh.grid ||
         coupled.mode === "fused" ||
         coupled.mode === "fused-wall";
+      mesh.rig.cabin.strike = recording?.strike === true;
       mesh.fragments = recording?.fragments;
       if (mesh.fragments) {
         const ids = [34, 283];
         const probe = ids.map((id) => mesh.cells.findIndex((b) => b.id === id));
         if (probe.some((i) => i < 0)) throw Error("Missing pinned pair");
+        mesh.fragments.transfer = {
+          tested: 0,
+          steps: 0,
+          hits: 0,
+          maxError: 0,
+          records: [],
+        };
+        mesh.fragments.siblings = {
+          ids: [284, 285],
+          peak: 0,
+          touches: 0,
+          platen: 0,
+          witness: null,
+          releaseWindow: [],
+        };
         mesh.fragments.probe = probe;
         mesh.fragments.pinned = {
           ids,
@@ -1507,6 +1535,18 @@ export async function diagnoseC5Fragments({
 } = {}) {
   if (!["baseline", "wall", ...laws].includes(mode))
     throw new RangeError("Invalid fragment schedule");
+  return fragmentRun(mode, reference, false);
+}
+
+// Fixed positive fixture only. No change to the ordinary indirect
+// transfer fixture or any existing benchmark's acceptance rules.
+export async function verifyC5DebrisStrike({ reference = false } = {}) {
+  if (typeof reference !== "boolean")
+    throw new RangeError("Invalid debris reference");
+  const report = await fragmentRun("combined", reference, true);
+  return verifyStrikeReport({ ...report, mode: "debris-strike" });
+}
+async function fragmentRun(mode, reference, strike) {
   const fragments = { peak: 0, records: [], birth: null };
   const capture = await runImpact(
     { reference },
@@ -1514,13 +1554,17 @@ export async function diagnoseC5Fragments({
     false,
     true,
     cabinOptions(true, mode),
-    { profile: false, fragments },
+    { profile: false, fragments, strike },
   ).catch((error) => {
     // Preserve the rejection and only expose completed diagnostic
     // observations. No digest, acceptance or timing on a failed run.
     if (fragments.birth && error instanceof Error)
       Object.assign(error, {
-        fragmentEvidence: { mode, accepted: false, ...fragments },
+        fragmentEvidence: {
+          mode: strike ? "debris-strike" : mode,
+          accepted: false,
+          ...fragments,
+        },
       });
     throw error;
   });

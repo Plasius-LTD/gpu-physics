@@ -466,7 +466,7 @@ export interface CabinRecording {
 /** Independent 60 Hz capture. baseline restores P. Pass mode wall to isolate the Q child impulse. */
 export function captureC5Cabin(options?:{split?:boolean;reference?:boolean;profile?:boolean;unconstrained?:boolean;mode?:CabinMode}):Promise<CabinRecording>;
 
-export type FragmentLaw="octants"|"support"|"combined";
+export type FragmentLaw="siblings"|"octants"|"support"|"combined";
 export type CabinMode=FragmentLaw|"baseline"|"wall"|"prune"|"flight"|"q-ground"|"q"|"fused"|"partitioned"|"fused-wall"|GridMode;
 export interface CabinComparison {
  split:boolean;
@@ -487,11 +487,19 @@ export interface C5FragmentWitness {
  pairs:{indices:number[];ids:number[];kind:"siblings"|"vehicle-child";axis:string;
    pre:C5FragmentGeometry;post:C5FragmentGeometry;parentGapAtBirth:number|null}[];
 }
+export interface C5OracleBody {p:Vec3;v:Vec3;r:number;m:number}
+export interface C5SiblingEvent {step:number;age:number;pre:C5FragmentGeometry;post:C5FragmentGeometry;normalSpeedBefore:number;normalSpeedAfter:number}
+export interface C5StrikeEvent {
+ step:number;secondary:C5OracleBody;expected:Vec3;observed:Vec3;error:number;
+ events:{id:number;material:string;body:C5OracleBody;sphereDepth:number;octantDepth:number|null;depth:number;normal:Vec3;rate:number;impulse:number;cellHits:number}[];
+}
 /** Diagnostic readback only. Depths and signed clearances are metres. */
 export function diagnoseC5Fragments(options?:{mode?:"baseline"|"wall"|FragmentLaw;reference?:boolean}):Promise<{
  peak:number;records:C5FragmentWitness[];birth:C5FragmentWitness;
  surface:{jump:number;nearest:null|{ids:number[];gap:number;previous:number;sphereGap:number}};
  probe:number[];
+ siblings:{ids:number[];touches:number;platen:number;peak:number;witness:C5SiblingEvent|null;releaseWindow:C5SiblingEvent[]};
+ transfer:{steps:number;tested:number;hits:number;maxError:number;records:C5StrikeEvent[]};
  pinned:{ids:number[];touches:number;corner:number;peak:number;witness:null|{step:number;age:number;pre:C5FragmentGeometry;post:C5FragmentGeometry}};
  mode:"baseline"|"wall"|FragmentLaw;reference:boolean;adapter:AdapterDetails;software:boolean;
  stateSha256:string;trace:C5CabinFrame[];
@@ -507,3 +515,6 @@ export function diagnoseC5Grid(options?:{mode?:GridMode;replicas?:2|4|8|16|32|64
 
 export type GridMode=`grid-${FragmentLaw}`|"grid"|"grid-fused"|"grid-mask"|"grid-dual"|"grid-clock"|"grid-fast";
 export function profileC5Grid(options?:{mode?:GridMode;replicas?:1|2|4|8|16|32|64;split?:boolean;reference?:boolean}):Promise<Pick<CabinRecording,"adapter"|"software"|"reference"|"split"|"stages"|"stateSha256">&{mode:GridMode;replicas:number;trace:C5CabinFrame[]}>;
+
+/** Separate direct debris fixture with clipped vehicle and ball contacts. */
+export function verifyC5DebrisStrike(options?:{reference?:boolean}):Promise<Omit<Awaited<ReturnType<typeof diagnoseC5Fragments>>,"mode">&{mode:"debris-strike"}>;

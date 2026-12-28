@@ -1,3 +1,4 @@
+import { transferOracle } from "./fragment-oracle.js";
 // Geometry only. No integration or correction on the host.
 export function subdivisionControl() {
   const parent = 0.115,
@@ -28,15 +29,8 @@ function point(mesh, state, i) {
 function distance(a, b) {
   return Math.hypot(...b.map((x, k) => x - a[k]));
 }
-export function closestOctant(point, centre, r, bits) {
-  const sign = centre.map((_, i) => (bits & (1 << i) ? 1 : -1));
-  const origin = centre.map((x, i) => x - r * sign[i]);
-  const positive = point.map((x, i) =>
-    sign[i] * (x - origin[i]) > 0 ? x - origin[i] : 0,
-  );
-  const scale = Math.max(1, Math.hypot(...positive) / (2 * r));
-  return origin.map((x, i) => x + positive[i] / scale);
-}
+import { closestOctant } from "./fragment-oracle.js";
+export { closestOctant };
 function surface(mesh, state, i) {
   const p = point(mesh, state, i),
     r = mesh.cells[i].r;
@@ -145,19 +139,65 @@ export function childWitness(mesh, before, after, step, birth, measured) {
 }
 
 export function observeFragments(mesh, samples, final, row) {
-  if (!row.releaseSubstep) return;
+  if (!row.releaseSubstep && !mesh.fragments.transfer) return;
   const report = mesh.fragments,
     size = mesh.cells.length * 32,
-    span = size + 2;
+    span = size + 2 + (report.transfer ? 64 : 0);
   for (let j = 0; j < 32; j++) {
     const step = (row.ticks - 2) * 16 + j + 1;
-    if (step < row.releaseSubstep) continue;
+
     const offset = j * span,
       depth = samples[offset + size + 1];
 
     const before = samples.subarray(offset, offset + size);
     const after =
       j === 31 ? final : samples.subarray(offset + span, offset + span + size);
+    if (report.transfer) {
+      const b = samples.subarray(offset + size + 2, offset + span);
+      transferOracle(
+        mesh,
+        step,
+        before,
+        after,
+        mesh.priorBalls ?? mesh.balls,
+        b,
+      );
+      mesh.priorBalls = b.slice();
+    }
+    if (!row.releaseSubstep || step < row.releaseSubstep) continue;
+    if (report.siblings) {
+      const r = report.siblings;
+      const a = mesh.rig.cabin.first + 2,
+        b = a + 1;
+      if (mesh.cells[a].id !== 284 || mesh.cells[b].id !== 285)
+        throw Error("Unexpected sibling topology");
+      const pre = pair(mesh, before, a, b);
+      const age = step - row.releaseSubstep;
+      if (pre.depth > 0) {
+        r.touches++;
+        if (pre.support.some((s) => s.wallGap <= 0.00002)) r.platen++;
+      }
+      if (pre.depth > r.peak || age < 16) {
+        const speed = (v) =>
+          pre.normal.reduce(
+            (s, n, k) => s + n * (v[b * 32 + 4 + k] - v[a * 32 + 4 + k]),
+            0,
+          );
+        const event = {
+          step,
+          age,
+          pre,
+          post: pair(mesh, after, a, b),
+          normalSpeedBefore: speed(before),
+          normalSpeedAfter: speed(after),
+        };
+        if (pre.depth > r.peak) {
+          r.peak = pre.depth;
+          r.witness = event;
+        }
+        if (age < 16) r.releaseWindow.push(event);
+      }
+    }
     if (mesh.fragments.probe) {
       const [i, k] = mesh.fragments.probe;
       const pre = pair(mesh, before, i, k);

@@ -449,3 +449,11 @@ secondary-body transfer audit in development. They are diagnostic
 controls only. A rejected fragment diagnostic may attach partial
 `fragmentEvidence` to the thrown error. See the
 [fragment protocol](docs/design/scenes.md#w--release-geometry-and-supported-response).
+
+To inspect substep contact truth use `diagnoseC5Fragments({mode:"support"})`.
+The `siblings.releaseWindow` field contains the first 16 substeps after
+release. `transfer` compares the secondary body's measured impulse with
+the impulses predicted from GPU snapshots. The separate
+`verifyC5DebrisStrike()` fixture requires a direct debris impact after
+sphere-to-sphere transfer. Use `{reference:true}` for exhaustive checks.
+An ordinary transfer benchmark still rejects every direct secondary hit.

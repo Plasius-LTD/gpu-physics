@@ -1,4 +1,8 @@
-import { octantContact, supportedImpulse } from "./fragment-contact.js";
+import {
+  octantContact,
+  supportedImpulse,
+  siblingImpulse,
+} from "./fragment-contact.js";
 // Opt-in extension of the supported seat benchmark. Never alter its source scene.
 export function cabinSetup(s, occupant, { split }) {
   const target = s.subdivision[5],
@@ -93,6 +97,7 @@ export function contactShader({
   masked,
   octants,
   supported,
+  siblings,
   partitioned,
 }) {
   const target = partitioned ? "transfer." : "";
@@ -165,7 +170,7 @@ ${
  let inv=1./nodes[i].y+(1.-t)*(1.-t)/nodes[a].y+t*t/nodes[b].y;
 ${
   supported
-    ? supportedImpulse
+    ? supportedImpulse + (siblings ? siblingImpulse : "")
     : unconstrained && !sparse
       ? ` let j=.7*max(0.,select(.18,.35,kind==2u)*depth/u.dt-dot(v,n))/inv;
 `

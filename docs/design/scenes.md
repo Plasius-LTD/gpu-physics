@@ -888,3 +888,35 @@ inertia. This is a translational contact approximation. A changed contact
 sequence can change the path. Report the new deepest pair, release error,
 mass, momentum, energy, rig and transfer audits and avoid claiming full
 physical validity from the original coarse bound.
+
+### X · Witnessing debris strikes
+
+The fragment diagnostic copies both rigid states after each exchange.
+Check every live cell against the secondary sphere from its incoming
+state. The oracle evaluates distance, relative normal speed, the 0.15
+penetration bias and inverse masses in double precision, retaining
+the f32 input coordinates. It checks the GPU's per-step direct hit
+count and per-cell impulse count. Subtract the external impulse and
+the independently reconstructed sphere-pair contribution from the
+actual momentum change. Reject residuals over 0.001 N s. A rigid
+sphere has a central normal impulse, so spin cannot contribute to its
+normal closing velocity. A collision under the spherical child proxy
+need not overlap when the actual octant replaces it.
+
+The indirect-transfer scene still requires zero secondary direct
+contacts. Use verifyC5DebrisStrike for a separate positive fixture.
+It uses octants against the vehicle and the two rolling bodies and
+requires all 7,680 observed substeps. It requires a prior sphere-pair
+transfer, then a closing impact from released child 288. Further
+impulses must also come from released children 282–289 with measured
+contact, positive octant penetration, and full momentum agreement.
+A single missing or invented strike rejects the run. Compare selective
+and exhaustive physical digests and traces. This is a diagnostic with
+extra copies and makes no latency claim. Sibling contacts still use
+spheres. This is not a calibrated angular fracture model.
+
+Inspect siblings.releaseWindow to compare the first 16 incoming and
+outgoing speeds along the same frozen normal, platen clearance and
+depth. The optional siblings experiment extends blocked-direction
+effective mass to either end of sibling contacts. It retains W's
+original transfer gate. Treat a new direct hit as a failed result.

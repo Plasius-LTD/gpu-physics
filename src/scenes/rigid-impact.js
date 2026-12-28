@@ -89,7 +89,27 @@ fn collide(p:vec4f,v:vec4f,b:Ball)->vec4f{
  return vec4f(impulse*n,depth);
 }
 
-fn roll(old:Ball,total:vec4f,pair:vec4f,${
+${
+  rig?.cabin?.strike
+    ? `fn fragmentBall(i:u32,p:vec4f,v:vec4f,b:Ball)->vec4f{
+ if(i<firstChild){return collide(p,v,b);}
+ let bits=i-firstChild;
+ let signAxis=select(vec3f(-1.),vec3f(1.),(vec3u(bits)&vec3u(1u,2u,4u))!=vec3u(0u));
+ let fromCentre=b.p.xyz-p.xyz+signAxis*p.w;
+ let local=max(signAxis*fromCentre,vec3f(0));
+ let projection=local*min(1.,(2.*p.w)/max(length(local),1e-8));
+ let delta=fromCentre-signAxis*projection;
+ if(dot(delta,delta)>=b.p.w*b.p.w){return vec4f(0);}
+ let dist=length(delta);let n=delta/max(dist,1e-7);
+ let depth=b.p.w-dist;
+ let rate=dot(b.v.xyz-v.xyz,n);
+ let impulse=max(0.0,.15*depth/u.dt-rate)/(1.0/v.w+1.0/b.v.w);
+ return vec4f(impulse*n,depth);
+}
+
+`
+    : ""
+}fn roll(old:Ball,total:vec4f,pair:vec4f,${
   legacy
     ? `depth:f32)->Ball{`
     : `depth:f32,slot:u32)->Ball{
@@ -162,8 +182,8 @@ ${rig?.cabin ? " if(i<u.cells){kick[i]=vec4f(0);}" : ""} if(i<u.cells${rig?.cabi
   ${
     legacy
       ? `ca=collide(p,v,a);cb=collide(p,v,b);`
-      : `if(u.full!=0u || all(abs(p.xyz-a.p.xyz)<=vec3f(p.w+a.p.w+1e-5))){ca=collide(p,v,a);}
-  if(u.full!=0u || all(abs(p.xyz-b.p.xyz)<=vec3f(p.w+b.p.w+1e-5))){cb=collide(p,v,b);}
+      : `if(u.full!=0u || all(abs(p.xyz-a.p.xyz)<=vec3f(p.w+a.p.w+1e-5))){ca=${rig?.cabin?.strike ? "fragmentBall(i," : "collide("}p,v,a);}
+  if(u.full!=0u || all(abs(p.xyz-b.p.xyz)<=vec3f(p.w+b.p.w+1e-5))){cb=${rig?.cabin?.strike ? "fragmentBall(i," : "collide("}p,v,b);}
   if(ca.w>0. || cb.w>0.){atomicStore(&touched,1u);}`
   }
   depths[i]=vec2f(ca.w,cb.w);
@@ -239,7 +259,15 @@ export const floorShader = /* wgsl */ `
  state[id].padding.y+=kick[i].w;
 `;
 
-export function auditRigid(data, momentum, witness, miss, ticks, ledger) {
+export function auditRigid(
+  data,
+  momentum,
+  witness,
+  miss,
+  ticks,
+  ledger,
+  strike = false,
+) {
   let energy = 0;
   const fields = {};
   for (const [index, name] of ["primary", "secondary"].entries()) {
@@ -292,7 +320,7 @@ export function auditRigid(data, momentum, witness, miss, ticks, ledger) {
         b[23] > 0.1 &&
         b[28] > 0.1 &&
         b[29] > 0.01 &&
-        (index ? b[20] === 0 : b[20] > 0)
+        (index && !strike ? b[20] === 0 : b[20] > 0)
       )
     )
       throw Error("Missing transfer " + JSON.stringify([...b]));

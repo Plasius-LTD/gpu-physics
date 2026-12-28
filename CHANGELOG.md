@@ -8,6 +8,8 @@
 
 ## [Unreleased]
 
+- Attribute fragment impulses and sibling compression from GPU samples and add a separate direct debris strike fixture (#48).
+
 - Separate release-surface and supported-child contact experiments, report pinned-pair and first direct-contact evidence (#48).
 
 - Isolate cabin contact bins, rolling-body updates and clock scheduling, add compact stage profiles and extend grid scaling to 64 cabins (#48).
