@@ -39,6 +39,10 @@ function neckShader({ head, chest, pelvis, rest }) {
 fn neckImpulse(i:u32)->vec3f{
  const h=${head}u;const c=${chest}u;const p=${pelvis}u;
  if(i!=h&&i!=c&&i!=p){return vec3f(0);}
+ // Uniform translation is exactly at rest in the carrier frame. Avoid
+ // injecting a torque from the f32 atan2 and f64 rest angle difference.
+ if(all(state[h].d.xyz==state[c].d.xyz)&&all(state[p].d.xyz==state[c].d.xyz)&&
+    all(state[h].v.xyz==state[c].v.xyz)&&all(state[p].v.xyz==state[c].v.xyz)){return vec3f(0);}
  let centre=nodes[u.cells+c].xyz+state[c].d.xyz;
  let a=nodes[u.cells+h].xyz+state[h].d.xyz-centre;
  let b=nodes[u.cells+p].xyz+state[p].d.xyz-centre;

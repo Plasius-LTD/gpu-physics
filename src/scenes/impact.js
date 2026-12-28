@@ -414,6 +414,12 @@ export function auditImpact(
       energy +=
         240 * ((fields.neckDegrees * Math.PI) / 180 - mesh.rig.rest) ** 2;
       fields.headVelocityX = data[head * stride + 4] + speed;
+      if (
+        !fields.primaryShellHits &&
+        !hits &&
+        (fields.headVelocityX !== speed || fields.torsoStrain > 1e-10)
+      )
+        throw Error("Unforced seat motion");
       fields.torsoStrain = 0;
       for (const i of torso)
         for (const j of torso)

@@ -186,4 +186,7 @@ test("seat rig checks the rest angle, excessive neck bending and false work befo
   data[data.length - 1] = 0;
   data[mesh.rig.head * 32] = 0.4;
   assert.throws(check, /Rig response/);
+  data[mesh.rig.head * 32] = 0;
+  data[mesh.rig.head * 32 + 4] = 1e-5;
+  assert.throws(check, /Unforced seat motion/);
 });
