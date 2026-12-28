@@ -523,4 +523,16 @@ export interface StrikeOptions {reference?:boolean;response?:"original"|"support
 export type StrikeAudit=Omit<Awaited<ReturnType<typeof verifyC5DebrisStrike>>,"trace">;
 export function captureC5DebrisStrike(options?:StrikeOptions):Promise<Omit<CabinRecording,"mode">&{mode:"debris-strike";audit:StrikeAudit}>;
 export function benchmarkC5DebrisStrike(options?:StrikeOptions&{onProgress?:(progress:BenchmarkProgress)=>void}):Promise<Omit<C5CabinBenchmark,"mode">&{mode:"debris-strike";audit:StrikeAudit}>;
-export function verifyC5ClippedContacts():Promise<{impulses:{depth:number;x:number}[];pairs:number;hits:number}>;
+export function verifyC5ClippedContacts():Promise<{impulses:{depth:number;x:number}[];pairs:number;hits:number;proxy:{sphereDepth:number;clippedDepth:number;clearance:number}}>;
+
+/** Independent pre-step forecast, separate from the child-288 regression. */
+export interface C5ClippedForecast {
+ checks:number;sphereOnly:number;
+ first:{step:number;secondary:C5OracleBody;candidates:{
+  id:number;body:C5OracleBody;depth:number;normal:Vec3;rate:number;impulse:number;sphereDepth:number
+ }[]};
+}
+export type ClippedStrikeAudit=Omit<StrikeAudit,"mode"|"response">&{mode:"clipped-strike";response:"clipped";forecast:C5ClippedForecast};
+export function verifyC5ClippedStrike(options?:{reference?:boolean}):Promise<ClippedStrikeAudit&{trace:C5CabinFrame[]}>;
+export function captureC5ClippedStrike(options?:{reference?:boolean}):Promise<Omit<CabinRecording,"mode">&{mode:"clipped-strike";audit:ClippedStrikeAudit}>;
+export function benchmarkC5ClippedStrike(options?:{reference?:boolean;onProgress?:(progress:BenchmarkProgress)=>void}):Promise<Omit<C5CabinBenchmark,"mode">&{mode:"clipped-strike";audit:ClippedStrikeAudit}>;

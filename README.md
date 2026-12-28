@@ -475,3 +475,11 @@ spherical siblings and assume sphere centres stay outside the solid.
 The clipped solver can change the first striker. A different first
 fragment rejects the original test and returns diagnostic evidence via
 `error.fragmentEvidence`. No timing or accepted replay is implied.
+
+Use `verifyC5ClippedStrike()` for a separate predicted-contact test,
+`captureC5ClippedStrike()` for its replay and `benchmarkC5ClippedStrike()`
+for grid timing. All accept `{reference:true}` to disable pruning. The
+package checks each live octant against the secondary sphere before
+reading the next state. The first closing prediction must agree with
+the first witnessed impact. Inspect `forecast.first` and the transfer
+residuals. The child-288 regression above remains independently enforced.

@@ -202,3 +202,22 @@ export function auditGeometry(input, out) {
   }
   return { impulses, pairs: input.length / 4, hits };
 }
+
+// A ball on the positive diagonal intersects the spherical proxy but
+// clears the octant's radial cap. Check both kernels on identical inputs.
+export function auditProxyControl(values) {
+  const expected = 0.6 - 0.27 * Math.sqrt(3);
+  if (
+    values.length !== 8 ||
+    !values.every(Number.isFinite) ||
+    !values.slice(0, 3).every((v) => v > 0) ||
+    Math.abs(values[3] - expected) > 1e-6 ||
+    values.slice(4).some((v) => v !== 0)
+  )
+    throw Error("Invalid proxy-only control");
+  return {
+    sphereDepth: values[3],
+    clippedDepth: values[7],
+    clearance: 0.77 * Math.sqrt(3) - 1.1,
+  };
+}

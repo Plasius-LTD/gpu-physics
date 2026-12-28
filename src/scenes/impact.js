@@ -1,5 +1,9 @@
-import { auditGeometry, matchStrike } from "./strike-check.js";
-import { verifyStrikeReport } from "./fragment-oracle.js";
+import {
+  auditGeometry,
+  auditProxyControl,
+  matchStrike,
+} from "./strike-check.js";
+import { verifyClippedReport, verifyStrikeReport } from "./fragment-oracle.js";
 import { gridShader, gridReadback } from "./cabin-grid.js";
 import { observeFragments, subdivisionControl } from "./fragment-audit.js";
 import { firstCabinDelta, recordCabin } from "./cabin-replay.js";
@@ -1592,6 +1596,43 @@ export async function benchmarkC5DebrisStrike({
   // Verify every impulse in an independent, untimed run. Never use the
   // snapshot encoder, extra submissions or analysis in the timed pass.
   const proof = await auditedStrike({ reference, response });
+  return timeStrike(proof, onProgress);
+}
+
+async function clippedProof({ reference = false } = {}, capture = false) {
+  if (typeof reference !== "boolean")
+    throw new RangeError("Invalid clipped reference");
+  const report = await fragmentRun(
+    "combined",
+    reference,
+    true,
+    "clipped",
+    capture,
+    true,
+  );
+  return verifyClippedReport({
+    ...report,
+    mode: "clipped-strike",
+    response: "clipped",
+  });
+}
+export function verifyC5ClippedStrike(options) {
+  return clippedProof(options);
+}
+export async function captureC5ClippedStrike(options) {
+  const { recording, trace, ...audit } = await clippedProof(options, true);
+  return { ...recording, mode: audit.mode, audit };
+}
+export async function benchmarkC5ClippedStrike({
+  reference = false,
+  onProgress,
+} = {}) {
+  if (onProgress !== undefined && typeof onProgress !== "function")
+    throw new TypeError("Invalid progress callback");
+  return timeStrike(await clippedProof({ reference }), onProgress);
+}
+async function timeStrike(proof, onProgress) {
+  const { reference, response } = proof;
   const run = await runImpact(
     { reference, onProgress },
     false,
@@ -1603,7 +1644,7 @@ export async function benchmarkC5DebrisStrike({
   );
   matchStrike(proof, run);
   const { trace, ...audit } = proof;
-  return { ...run, mode: "debris-strike", audit };
+  return { ...run, mode: proof.mode, audit };
 }
 async function fragmentRun(
   mode,
@@ -1611,8 +1652,10 @@ async function fragmentRun(
   strike,
   response,
   captureFrames = false,
+  predict = false,
 ) {
   const fragments = { peak: 0, records: [], birth: null };
+  if (predict) fragments.forecast = { checks: 0, sphereOnly: 0, first: null };
   const capture = await runImpact(
     { reference },
     false,
@@ -1745,6 +1788,16 @@ export async function verifyC5ClippedContacts() {
  let p=nodes[k];
  let hit=clippedPair(vec3f(0),p.xyz,.5,u32(p.w)/8u,u32(p.w)%8u);
  kick[k+6u]=hit;
+ if(k==0u){
+  var probe:Ball;
+  probe.p=vec4f(.77,.77,.77,.1);
+  probe.v.w=1.;
+  let c=vec4f(.5);
+  let vel=vec4f(0,0,0,2);
+  let end=arrayLength(&nodes)+6u;
+  kick[end]=collide(c,vel,probe);
+  kick[end+1u]=fragmentBall(firstChild+7u,c,vel,probe);
+ }
  }`;
     const module = device.createShaderModule({ code });
     const pipe = await device.createComputePipelineAsync({
@@ -1771,7 +1824,7 @@ export async function verifyC5ClippedContacts() {
           );
     const params = new Float32Array(12);
     params[6] = 1 / 1920;
-    const size = input.byteLength + 96;
+    const size = input.byteLength + 128;
     const out = alloc(size, STORAGE | COPY_SRC),
       read = alloc(size, MAP_READ | COPY_DST);
     const bindings = [
@@ -1796,7 +1849,11 @@ export async function verifyC5ClippedContacts() {
     device.queue.submit([enc.finish()]);
     await read.mapAsync(GPUMapMode.READ);
     try {
-      return auditGeometry(input, new Float32Array(read.getMappedRange()));
+      const data = new Float32Array(read.getMappedRange());
+      return {
+        ...auditGeometry(input, data.subarray(0, -8)),
+        proxy: auditProxyControl(data.slice(-8)),
+      };
     } finally {
       read.unmap();
     }

@@ -197,4 +197,4 @@ export async function benchmarkPhysicsScene(id, { onProgress } = {}) {
 }
 export {benchmarkVoxelIslands} from "./scenes/islands.js";
 export { benchmarkVoxelLattice } from "./scenes/lattice.js";
-export { benchmarkC5Impact, benchmarkC5Cabin, captureC5Cabin, profileC5Grid, diagnoseC5Cabin, diagnoseC5Fragments, verifyC5DebrisStrike, captureC5DebrisStrike, benchmarkC5DebrisStrike, diagnoseC5Grid, benchmarkC5RigidImpact, diagnoseC5GroundTorque, verifyC5ClippedContacts, verifyRollingFloor } from "./scenes/impact.js";
+export { benchmarkC5Impact, benchmarkC5Cabin, captureC5Cabin, profileC5Grid, diagnoseC5Cabin, diagnoseC5Fragments, verifyC5DebrisStrike, captureC5DebrisStrike, benchmarkC5DebrisStrike, diagnoseC5Grid, benchmarkC5RigidImpact, diagnoseC5GroundTorque, verifyC5ClippedContacts, verifyC5ClippedStrike, captureC5ClippedStrike, benchmarkC5ClippedStrike, verifyRollingFloor } from "./scenes/impact.js";

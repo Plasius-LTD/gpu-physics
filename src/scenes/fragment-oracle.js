@@ -53,6 +53,10 @@ export function transferOracle(mesh, step, state, next, old, b) {
   const log = mesh.fragments.transfer;
   const secondary = ball(old, 32);
   const shift = f(10 * f(f(1 / 1920) * state[7]));
+  // Freeze the full octet forecast before consulting either post-step buffer.
+  const predicted = mesh.fragments.forecast
+    ? predictReleased(mesh, state, step, secondary, shift)
+    : undefined;
   const events = [];
   for (let i = 0; i < cells.length; i++) {
     if (
@@ -90,6 +94,12 @@ export function transferOracle(mesh, step, state, next, old, b) {
         cellHits: next[i * 32 + 31] - state[i * 32 + 31],
       });
   }
+  if (
+    predicted &&
+    (predicted.length !== events.length ||
+      predicted.some((p, k) => !sameHit(p, events[k])))
+  )
+    throw Error("Octant prediction disagreement at " + step);
   const count = b[52] - old[52];
   if (count !== events.length || events.some((e) => e.cellHits < 1))
     throw Error("Secondary impulse count disagreement at " + step);
@@ -120,6 +130,9 @@ export function transferOracle(mesh, step, state, next, old, b) {
 // A distinct positive experiment requires all witnessed impulses to be
 // from released debris, with an earlier primary-to-secondary collision.
 export function verifyStrikeReport(report) {
+  return requireStrike(report, 288);
+}
+function requireStrike(report, expectedFirst) {
   const { transfer: t, trace } = report;
   const first = t.records[0],
     last = trace.at(-1);
@@ -146,7 +159,7 @@ export function verifyStrikeReport(report) {
             !(e.octantDepth > 0 && e.impulse > 0 && e.cellHits > 0),
         ),
     ) ||
-    first.events[0].id !== 288 ||
+    first.events[0].id !== expectedFirst ||
     !(first.events[0].rate < 0)
   )
     throw Object.assign(
@@ -185,4 +198,110 @@ export function ballOctant(a, b, bits) {
     rate,
     impulse: Math.max(0, 0.15 * 1920 * depth - rate) / (1 / a.m + 1 / b.m),
   };
+}
+
+// Decompose the point distance into the forbidden half-space components
+// and excess radial length. No GPU output, pair IDs or contact counters.
+export function forecastOctant(a, b, bits) {
+  const signs = xyz.map((k) => (bits & (1 << k) ? 1 : -1));
+  const relative = xyz.map((k) => b.p[k] - a.p[k]);
+  const q = relative.map((x, k) => x * signs[k] + a.r);
+  const positive = q.map((x) => Math.max(0, x)),
+    length = Math.hypot(...positive);
+  const excess = length - 2 * a.r;
+  const outside = q.map(
+    (x, k) =>
+      Math.min(x, 0) + (positive[k] * Math.max(0, excess)) / (length || 1),
+  );
+  const distance = Math.hypot(...outside);
+  const exit = Math.min(...q, -excess);
+  const axis = q.indexOf(exit);
+  const normal = xyz.map(
+    (k) =>
+      signs[k] *
+      (distance > 0
+        ? outside[k] / distance
+        : axis < 0
+          ? q[k] / length
+          : axis === k
+            ? -1
+            : 0),
+  );
+  const depth = Math.max(0, b.r - (distance || -exit));
+  const rate = dot(
+    normal,
+    xyz.map((k) => b.v[k] - a.v[k]),
+  );
+  const impulse =
+    depth > 0 ? (Math.max(0, 288 * depth - rate) * a.m * b.m) / (a.m + b.m) : 0;
+  return {
+    normal,
+    depth,
+    rate,
+    impulse,
+    sphereDepth: Math.max(0, a.r + b.r - Math.hypot(...relative)),
+  };
+}
+
+function predictReleased(mesh, state, step, secondary, shift) {
+  const forecast = mesh.fragments.forecast,
+    first = mesh.rig.cabin.first;
+  const candidates = [];
+  for (let i = first; i < mesh.cells.length; i++) {
+    if (state[32 * i + 3] === 0) continue;
+    const c = mesh.cells[i],
+      body = cell(c, state, i, shift);
+    const hit = forecastOctant(body, secondary, i - first);
+    forecast.checks++;
+    if (hit.sphereDepth > 0 && hit.depth === 0) forecast.sphereOnly++;
+    if (hit.impulse > 0) candidates.push({ id: c.id, body, ...hit });
+  }
+  if (!forecast.first && candidates.some((x) => x.rate < 0))
+    forecast.first = { step, secondary, candidates };
+  return candidates;
+}
+
+export function verifyClippedReport(report) {
+  const forecast = report.forecast;
+  const first = forecast?.first;
+  const actual = report.transfer.records[0];
+  const n = 7681 - report.birth.substep;
+  if (
+    report.response !== "clipped" ||
+    !actual ||
+    !first ||
+    first.step !== actual.step ||
+    first.candidates.length !== actual.events.length ||
+    forecast.checks !== 8 * n ||
+    report.siblings.pairChecks !== 28 * n ||
+    !(report.siblings.detected > 0) ||
+    !report.trace.every(
+      (r) =>
+        r.cabinEscape === 0 &&
+        r.angleViolation === 0 &&
+        r.massError <= 1e-6 &&
+        r.birthError === 0 &&
+        r.momentumError <= 0.001 &&
+        r.energyRatio <= 1.025,
+    ) ||
+    report.trace.at(-1)?.children !== 8 ||
+    first.candidates.some((e, k) => !sameHit(e, actual.events[k])) ||
+    !first.candidates.some((e) => e.rate < 0)
+  )
+    throw Object.assign(
+      Error("Clipped forecast or physical invariant failed"),
+      { fragmentEvidence: { ...report, accepted: false } },
+    );
+  return requireStrike(report, first.candidates[0].id);
+}
+function sameHit(p, e) {
+  return (
+    e &&
+    p.id === e.id &&
+    p.depth > 0 &&
+    Math.abs(p.depth - e.octantDepth) < 1e-7 &&
+    Math.abs(p.rate - e.rate) < 1e-6 &&
+    Math.abs(p.impulse - e.impulse) < 1e-6 &&
+    p.normal.every((x, k) => Math.abs(e.normal[k] - x) < 1e-6)
+  );
 }

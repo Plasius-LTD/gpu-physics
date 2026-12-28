@@ -585,3 +585,40 @@ test("geometry audit catches velocity signs, missing contacts and bad normals",a
   const bad=out.slice();bad[k]=x;assert.throws(()=>auditGeometry(input,bad));
  }
 });
+
+test("clipped forecast distinguishes a false proxy and an independently closing surface",async()=>{
+ const {forecastOctant}=await import("../src/scenes/fragment-oracle.js");
+ const body={p:[.5,.5,.5],v:[0,0,0],r:.5,m:2};
+ const b={p:[.81,.81,.81],v:[-1,-1,-1],r:.1,m:1};
+ b.p=[.77,.77,.77];
+ const miss=forecastOctant(body,b,7);
+ assert.ok(miss.sphereDepth>0&&miss.depth===0);
+ b.p=[1.04,0,0];
+ const hit=forecastOctant(body,b,7);
+ assert.ok(Math.abs(hit.depth-.06)<1e-9&&hit.sphereDepth===0&&hit.rate===-1&&hit.impulse>0);
+ b.v=[50,0,0];assert.equal(forecastOctant(body,b,7).impulse,0);
+ b.p=[.01,.2,.3];assert.equal(forecastOctant(body,b,7).normal[0],-1);
+});
+
+test("predicted strike is separate from 288 and requires complete geometry and conservation",async()=>{
+ const {verifyClippedReport,verifyStrikeReport}=await import("../src/scenes/fragment-oracle.js");
+ const hit={id:286,material:"micro",cellHits:1,normal:[1,0,0],rate:-1,depth:.001,octantDepth:.001,impulse:.2};
+ const birth=1637,steps=7681-birth;
+ const row={secondaryPairHits:1,secondaryShellHits:1,cabinEscape:0,angleViolation:0,massError:0,birthError:0,energyRatio:1,momentumError:0,children:8};
+ const r={birth:{substep:birth},response:"clipped",trace:Array.from({length:240},(_,i)=>({...row,ticks:2*(i+1)})),transfer:{steps:7680,hits:1,maxError:0,records:[{step:2848,events:[hit]}]},forecast:{checks:8*steps,first:{step:2848,candidates:[{...hit}]}},siblings:{pairChecks:28*steps,detected:1}};
+ assert.equal(verifyClippedReport(r),r);
+ assert.throws(()=>verifyStrikeReport(r),/debris strike/);
+ for(const mutate of [x=>x.forecast.first.step--,x=>x.forecast.first.candidates[0].id++,x=>x.forecast.first.candidates[0].rate=1,x=>x.forecast.first.candidates[0].impulse*=2,x=>x.forecast.checks--,x=>x.siblings.pairChecks--,x=>x.transfer.records[0].events[0].octantDepth=0,x=>x.trace[1].cabinEscape=.1,x=>x.trace[4].energyRatio=2,x=>x.transfer.maxError=.01]){
+  const b=structuredClone(r);mutate(b);assert.throws(()=>verifyClippedReport(b));
+ }
+});
+
+test("a spherical false positive needs a real positive control and zero clipped response",async()=>{
+ const {auditProxyControl}=await import("../src/scenes/strike-check.js");
+ const v=[1,1,1,.6-.27*Math.sqrt(3),0,0,0,0];
+ assert.ok(auditProxyControl(v).sphereDepth>0);
+ for(const k of [0,3,4,7]){
+  const bad=v.slice();bad[k]=k<4?0:.001;
+  assert.throws(()=>auditProxyControl(bad));
+ }
+});

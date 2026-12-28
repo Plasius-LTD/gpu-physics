@@ -7,6 +7,7 @@
 - Added baseline tests and migration documentation.
 
 ## [Unreleased]
+- Qualify a separate predicted clipped contact with independent pre-step geometry, replay and grid timing (#48).
 
 - Add opt-in clipped sibling contacts, signed fragment exits and GPU geometry controls (#48).
 

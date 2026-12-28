@@ -1,4 +1,5 @@
 import {
+  verifyC5ClippedStrike, captureC5ClippedStrike, benchmarkC5ClippedStrike,
   verifyC5ClippedContacts,
   openPhysicsScene,
   benchmarkPhysicsScene,
@@ -74,3 +75,8 @@ void captureC5DebrisStrike().then(r=>r.audit.siblings.octantOnly);
 void benchmarkC5DebrisStrike({response:"supported"}).then(r=>r.audit.transfer.hits);
 void verifyC5ClippedContacts().then(r=>r.pairs);
 void verifyC5DebrisStrike({response:"clipped"}).then(r=>r.siblings.pairChecks);
+void verifyC5ClippedStrike().then(r=>r.forecast.first.candidates[0].depth);
+void captureC5ClippedStrike({reference:true}).then(r=>r.audit.forecast.sphereOnly);
+void benchmarkC5ClippedStrike().then(r=>r.audit.forecast.checks);
+// @ts-expect-error the clipped case has a fixed law
+void verifyC5ClippedStrike({response:"original"});

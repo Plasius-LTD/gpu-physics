@@ -173,3 +173,7 @@ Keep diagnostic readbacks outside resident timing. Require agreement with the in
 ### Opt-in clipped siblings
 
 Keep clipped sibling geometry separate from the two historical responses. The recorded mask is generated before impulse filtering and checked against an independent minimax intersection oracle. Preserve the existing first-striker and transfer gates. See [geometry, limitations and controls](../design/clipped-debris.md).
+
+### Predicted first contact
+
+Expose a separate clipped-strike test so a change in physical geometry can be assessed without changing the historical first-striker control. Share the solver and conservation requirements. Freeze the forecast before consulting the next state. See [acceptance and independent control](../design/clipped-debris.md#predicted-strike-fixture).
