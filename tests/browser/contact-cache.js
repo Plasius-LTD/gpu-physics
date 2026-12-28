@@ -1,3 +1,4 @@
+// Historical G diagnostic only. Run from e2af976 with its matching solver and test.
 // Standalone diagnostic for an isolated WebGPU test page. The production
 // solver never disables its movement guard or records these counters.
 import { GPUCrash, connect } from "../../src/scenes/crash-gpu.js";

@@ -55,3 +55,11 @@ capsule corrections. Keep the group schedule in candidate K but evaluate
 both corrections directly per receiver. Preserve the isolated source
 forms through combined qualification. The reference remains D until that
 qualification succeeds. See the design notes for the comparison protocol.
+
+## Structural impact checkpoint
+
+Restore D after K's physical slowdown. Keep the 3D shell experiment on a
+separate opt-in benchmark entry. Use disjoint spatial workgroups, shared
+previous-step geometry and reciprocal edge histories. Retain disturbances
+conservatively and measure both active work and submitted groups. The
+full solver remains responsible for multi-body and passenger compliance.

@@ -1,7 +1,4 @@
 import { DT } from "./crash.js";
-// K preserves the hardware isolation controls verbatim. The stress and
-// queued-correction helpers remain inactive pending physical comparison.
-// See tests/browser/isolation/README.md and docs/design/scenes.md.
 const WGSL = /* wgsl */ `
 struct Body { p:vec4f, v:vec4f, old:vec4f, tags:vec4u, hits:vec4u, measure:vec4f }
 struct Edge { ids:vec4u, data:vec4f }
@@ -10,7 +7,7 @@ struct Params { n:u32, edges:u32, barrier:u32, stride:u32,dt:f32,gravity:f32,fri
 @group(0) @binding(1) var<storage,read_write> dst:array<Body>;
 @group(0) @binding(2) var<storage,read> edges:array<Edge>;
 @group(0) @binding(3) var<storage,read_write> edgeState:array<vec4f>;
-@group(0) @binding(4) var<storage,read_write> linked:array<u32>;
+@group(0) @binding(4) var<storage,read> linked:array<u32>;
 @group(0) @binding(5) var<uniform> u:Params;
 @group(0) @binding(6) var<storage,read> adjacent:array<u32>;
 @group(0) @binding(7) var<storage,read> restPose:array<vec4f>;
@@ -85,31 +82,10 @@ fn bounds(b:ptr<function,Body>){
  p.x=clamp(p.x,-16.0+r,13.0-r);p.z=clamp(p.z,-6.0+r,6.0-r);
  (*b).p=vec4f(p,r);
 }
-fn predict(i:u32,vel:vec3f,delta:vec3f){
- var b=src[i];b.old=vec4f(b.p.xyz,b.old.w);b.tags.y=0u;
- b.v=vec4f(vel,b.v.w);b.p=vec4f(b.p.xyz+delta,b.p.w);bounds(&b);dst[i]=b;
-}
 @compute @workgroup_size(64) fn integrate(@builtin(global_invocation_id) gid:vec3u){
- let i=gid.x;if(i>=u.n){return;}
- let b=src[i];
- if(b.tags.x==0u){dst[i]=b;return;}
+ let i=gid.x;if(i>=u.n){return;}var b=src[i];if(b.tags.x==0u){dst[i]=b;return;}b.old=vec4f(b.p.xyz,b.old.w);b.tags.y=0u;
  var vel=b.v.xyz;vel.y-=u.gravity*u.dt;
- // Contiguous three-cell panels with common velocity have one exact
- // predictor transform. Contacts, bounds, stress and fracture remain
- // local. Any differential motion or missing cell expands immediately.
- let key=adjacent[arrayLength(&adjacent)-u.n+i];
- if(key>0u){
-  let a=key-1u;let c=src[a];let d=src[a+1u];let e=src[a+2u];
-  if(c.tags.x==3u&&d.tags.x==3u&&e.tags.x==3u&&
-     all(c.v.xyz==d.v.xyz)&&all(c.v.xyz==e.v.xyz)){
-   if(i==a){
-    let delta=vel*u.dt;
-    for(var j=a;j<a+3u;j++){predict(j,vel,delta);}
-   }
-   return;
-  }
- }
- predict(i,vel,vel*u.dt);
+ b.v=vec4f(vel,b.v.w);b.p=vec4f(b.p.xyz+vel*u.dt,b.p.w);bounds(&b);dst[i]=b;
 }
 @compute @workgroup_size(64) fn damage(@builtin(global_invocation_id) gid:vec3u){
  let i=gid.x;if(i>=u.edges){return;}let e=edges[i];var s=edgeState[i];if(s.y<=0.0){return;}
@@ -294,38 +270,9 @@ fn solveLayers(lane:u32){
   }
  }
 }
-// One lane owns each bond, then one lane owns each receiver. Reuse the
-// two fit tables before the core reduction (1024 vec4 slots in total).
-// Zero means broken or degenerate. Resting constraints still contribute
-// to the Jacobi divisor even when no directional correction is required.
-fn stress(j:u32)->vec4f{
- let s=edgeState[j];if(s.y<=0.0){return vec4f(0);}
- let e=edges[j];let a=src[e.ids.x];let b=src[e.ids.y];
- if(a.tags.x==0u||b.tags.x==0u){return vec4f(0);}
- let diff=a.p.xyz-b.p.xyz;let len=length(diff);
- if(len<.000001){return vec4f(0);}
- if(len==s.x){return vec4f(0,0,0,1);}
- let stiffness=select(e.data.y,.58,e.ids.z==2u&&s.w>0.0);
- return vec4f(diff/len*(len-s.x)*stiffness,2);
-}
-fn refine(i:u32){
- var b=src[i];if(b.tags.x==2u){return;}
- if(b.tags.x==0u){dst[i]=b;return;}
- var correction=vec3f(0);var count=0.0;
- for(var k=1u;k<=adjacent[i*u.stride];k++){
-  let j=adjacent[i*u.stride+k];
-  var q:vec4f;
-  if(j<512u){q=corePositions[j];}else{q=coreRest[j-512u];}
-  count+=select(0.0,1.0,q.w>0.0);
-  if(q.w!=2.0){continue;}
-  let ids=edges[j].ids;
-  let left=ids.x==i;
-  let other=src[select(ids.x,ids.y,left)];
-  let ratio=b.v.w/(b.v.w+other.v.w);
-  correction-=select(-q.xyz,q.xyz,left)*ratio;
- }
- b.p=vec4f(b.p.xyz+correction/max(1.0,count*.46),b.p.w);bounds(&b);dst[i]=b;
-}
+// Each group reads the same immutable Jacobi input. Only the rig group
+// reads back articulated outputs and only the core group uses the fit.
+// Contact remains a separate dispatch, after all writes are visible.
 fn projectIslands(group:u32,lane:u32,fit:bool){
  if(group==0u){
   if(lane<adjacent[u.endpointBase-1u]){
@@ -336,30 +283,33 @@ fn projectIslands(group:u32,lane:u32,fit:bool){
   solveLayers(lane);
   return;
  }
- for(var i=lane;i<u.n;i+=256u){if(src[i].tags.x!=2u){dst[i]=projectBody(i);}}
- if(fit){
-  workgroupBarrier();
-  storageBarrier();
+ if(fit && group==1u){
   let base=u.n*u.stride+1u;
   let count=adjacent[base];
-  for(var slot=lane;slot<count;slot+=256u){
+  for(var slot=lane;slot<count;slot+=64u){
    let i=adjacent[base+1u+slot];
-   corePositions[slot]=dst[i].p;
+   let b=projectBody(i);
+   dst[i]=b;
+   corePositions[slot]=b.p;
    coreRest[slot]=restPose[i];
   }
   workgroupBarrier();
   if(lane==0u){reduceCore(count);}
   storageBarrier();
-  for(var slot=lane;slot<count;slot+=256u){
+  for(var slot=lane;slot<count;slot+=64u){
    let i=adjacent[base+1u+slot];
    dst[i]=applyCore(dst[i],coreRest[slot]);
   }
+  return;
  }
+ let i=(group-select(1u,2u,fit))*64u+lane;
+ if(i>=u.n || src[i].tags.x==2u || (fit && restPose[i].w>0.0)){return;}
+ dst[i]=projectBody(i);
 }
-@compute @workgroup_size(256) fn projectRigCore(@builtin(workgroup_id) group:vec3u,@builtin(local_invocation_index) lane:u32){
+@compute @workgroup_size(64) fn projectRigCore(@builtin(workgroup_id) group:vec3u,@builtin(local_invocation_index) lane:u32){
  projectIslands(group.x,lane,true);
 }
-@compute @workgroup_size(256) fn projectRig(@builtin(workgroup_id) group:vec3u,@builtin(local_invocation_index) lane:u32){
+@compute @workgroup_size(64) fn projectRig(@builtin(workgroup_id) group:vec3u,@builtin(local_invocation_index) lane:u32){
  projectIslands(group.x,lane,false);
 }
 // Each manufactured panel consists of three voxels. An intact internal
@@ -390,8 +340,8 @@ fn gather(offset:u32,lo:u32,hi:u32)->u32{
  for(var k=lo;k<=hi;k++){bits|=atomicLoad(&bins[offset+k]);}
  return bits;
 }
-fn buildBounds(lane:u32,width:u32){
- for(var j=lane;j<u.n;j+=width){
+fn buildBounds(lane:u32){
+ for(var j=lane;j<u.n;j+=64u){
   if(src[j].tags.x==0u){continue;}
   let p=src[j].p;let lo=cells(p.xyz-vec3f(p.w));let hi=cells(p.xyz+vec3f(p.w));
   let start=(j/32u)*96u;let bit=1u<<(j%32u);
@@ -407,77 +357,27 @@ fn candidates(k:u32,lo:vec3u,hi:vec3u)->u32{
  if(xy==0u){return 0u;}
  return xy&gather(start+64u,lo.z,hi.z);
 }
-// The cache holds geometric candidates only. Never cache contact normals,
-// connectivity, impulses or attachment state. The movement guard reads the
-// current projected positions on every reuse, including after limb contact.
-const SKIN=0.04;
-var<workgroup> moved:array<atomic<u32>,16>;
-fn cacheBase(i:u32)->u32{return u.n*u.n+i*(4u+(u.n+31u)/32u);}
-fn guardMotion(lane:u32,width:u32){
- for(var j=lane;j<u.n;j+=width){
-  let base=cacheBase(j);
-  let a=bitcast<vec3f>(vec3u(linked[base],linked[base+1u],linked[base+2u]));
-  let b=src[j];
-  if(linked[base+3u]!=bitcast<u32>(b.p.w) || !all(abs(b.p.xyz-a)<=vec3f(SKIN))){
-   atomicOr(&moved[j/32u],1u<<(j%32u));
-  }
- }
- workgroupBarrier();
-}
 @compute @workgroup_size(64) fn contact(@builtin(global_invocation_id) gid:vec3u,@builtin(local_invocation_index) lane:u32){
- buildBounds(lane,64u);
- solveContacts(gid.x,false,false);
-}
-@compute @workgroup_size(64) fn seedContacts(@builtin(global_invocation_id) gid:vec3u,@builtin(local_invocation_index) lane:u32){
- buildBounds(lane,64u);
- solveContacts(gid.x,true,false);
-}
-@compute @workgroup_size(64) fn reuseContacts(@builtin(global_invocation_id) gid:vec3u,@builtin(local_invocation_index) lane:u32){
- guardMotion(lane,64u);
- solveContacts(gid.x,false,true);
-}
-fn solveContacts(i:u32,seed:bool,reuse:bool){
- if(i>=u.n){return;}
- let base=cacheBase(i);
- var b=src[i];
- if(seed){
-  let p=bitcast<vec4u>(b.p);
-  linked[base]=p.x;linked[base+1u]=p.y;linked[base+2u]=p.z;linked[base+3u]=p.w;
- }
- if(b.tags.x==0u){dst[i]=b;return;}
- var invalid=false;
- if(reuse){invalid=(atomicLoad(&moved[i/32u])&(1u<<(i%32u)))!=0u;}
- var dp=vec3f(0);var count=0.0;var contactHit=false;var objectHit=false;
+ buildBounds(lane);
+ let i=gid.x;if(i>=u.n){return;}var b=src[i];if(b.tags.x==0u){dst[i]=b;return;}var dp=vec3f(0);var count=0.0;var contactHit=false;var objectHit=false;
 
  // Car cells never collide with each other. All other groups, including
  // newly activated children, retain their original visit order.
  let first=select(0u,adjacent[u.n*u.stride],b.tags.x==1u);
  // Expand outward to cover f32 rounding of the narrow-phase faces.
  let reach=vec3f(b.p.w)+(abs(b.p.xyz)+vec3f(1.0))*0.000004;
- // Two bodies can each approach by SKIN on any axis. Include an
- // extra outward margin for f32 subtraction at the interval boundaries.
- let extent=reach+vec3f(select(0.0,2.0*SKIN+.0001,seed));
- let lo=cells(b.p.xyz-extent);let hi=cells(b.p.xyz+extent);
+ let lo=cells(b.p.xyz-reach);let hi=cells(b.p.xyz+reach);
  for(var k=first/32u;k<(u.n+31u)/32u;k++){
-  let slot=base+4u+k;
-  var mask=0u;var keep=0u;
-  if(reuse){
-   // A displaced receiver scans every slot. Other receivers merge all
-   // displaced neighbours with their original list in ascending ID order.
-   mask=select(linked[slot]|atomicLoad(&moved[k]),0xffffffffu,invalid);
-  }else{mask=candidates(k,lo,hi);}
+  var mask=candidates(k,lo,hi);
   while(mask!=0u){
    let j=k*32u+firstTrailingBit(mask);mask&=mask-1u;
-  if(j>=u.n){break;}
   if(i==j){continue;}
   let group=src[j].tags.x;
   if(group==0u||(b.tags.x==1u&&group==1u)){continue;}
   // A mask includes neighbours in a shared spatial cell. Reject false
   // positives before loading the full state and checking connectivity.
   let pos=src[j].p;
-  let sep=abs(pos.xyz-b.p.xyz);
-  if(seed && all(sep<=extent+vec3f(pos.w))){keep|=1u<<(j%32u);}
-  if(any(sep>reach+vec3f(pos.w))){continue;}
+  if(any(abs(pos.xyz-b.p.xyz)>reach+vec3f(pos.w))){continue;}
   let o=src[j];
   let link=linked[i*u.n+j];if(link==0xffffffffu){continue;}if(link>0u&&edgeState[link-1u].y>0.0){continue;}
   let c=shapeContact(b,o,i,j);if(c.w<=0.0){continue;}
@@ -488,7 +388,6 @@ fn solveContacts(i:u32,seed:bool,reuse:bool){
    if(b.tags.x==3u&&o.tags.x==4u){objectHit=true;}
   }
  }
- if(seed){linked[slot]=keep;}
  }
  if(contactHit&&(b.tags.y&4u)==0u){b.tags.y|=4u;b.hits.z+=1u;}
  if(objectHit&&(b.tags.y&8u)==0u&&!mounted(i)){b.tags.y|=8u;b.hits.w+=1u;}
@@ -518,123 +417,80 @@ fn capsuleDelta(a:Body,b:Body,v:Body,r:f32,which:u32)->vec4f{
  let w=select(select(-v.v.w,b.v.w*t,which==1u),a.v.w*s,which==0u);
  return vec4f(hit.xyz*hit.w*w/den,1.0);
 }
-// A single group owns both Jacobi phases. After body resolution the bins
-// become voxel rows [0,512), compact jobs [512,704) and per-capsule hit
-// masks [704,960). Reuse keeps the entire working set under 16 KiB.
-struct PairDelta { a:vec4f,b:vec4f,v:vec4f }
-var<workgroup> limitsLo:array<vec3f,16>;
-var<workgroup> limitsHi:array<vec3f,16>;
-var<workgroup> results:array<PairDelta,192>;
-var<workgroup> queued:atomic<u32>;
-fn queueVoxel(i:u32){
- let b=dst[i];
- if(b.tags.x==0u||b.tags.z==0u||b.tags.x==2u){return;}
- let lo=b.p.xyz-vec3f(b.p.w);let hi=b.p.xyz+vec3f(b.p.w);
- var mask=0u;
- for(var e=0u;e<u.capsules;e++){
-  if(all(limitsHi[e]>=lo)&&all(limitsLo[e]<=hi)){mask|=1u<<e;}
+// The same dispatch has two disjoint output domains. Four groups of
+// sixteen lanes evaluate voxel receivers. Each articulated receiver gets
+// a whole workgroup and traverses its capsule edges in source order.
+var<workgroup> delta:array<vec4f,512>;
+var<workgroup> occupied:array<atomic<u32>,16>;
+var<workgroup> degree:u32;
+
+fn applyLimb(i:u32, sum:vec4f){
+ var b=src[i];
+ if(b.tags.x!=0u){
+  b.p=vec4f(b.p.xyz+sum.xyz/max(1.0,sum.w*.75),b.p.w);
+  bounds(&b);
  }
- if(mask==0u){return;}
- let offset=atomicAdd(&queued,countOneBits(mask));
- atomicStore(&bins[i],(offset<<16u)|mask);
- var j=offset;
- while(mask!=0u && j<192u){
-  atomicStore(&bins[512u+j],(i<<4u)|firstTrailingBit(mask));mask&=mask-1u;j++;
- }
+ dst[i]=b;
 }
-fn pairAt(i:u32,e:u32,side:u32)->vec4f{
- let edge=fitData[8u+e];
- return capsuleDelta(dst[u32(edge.x)],dst[u32(edge.y)],dst[i],edge.z,side);
-}
-fn limbSum(i:u32,fast:bool)->vec4f{
- let b=dst[i];
+@compute @workgroup_size(64) fn limbContact(@builtin(workgroup_id) group:vec3u,@builtin(local_invocation_index) lane:u32){
+ let voxelGroups=(u.n+3u)/4u;
  var sum=vec4f(0);
- if(b.tags.x==2u){
-  for(var k=0u;k<u.capsules;k++){
-   let e=fitData[8u+k];
-   let left=i==u32(e.x);
-   if(!left && i!=u32(e.y)){continue;}
-   if(fast){
-    for(var w=0u;w<(u.n+31u)/32u;w++){
-     var bits=atomicLoad(&bins[704u+16u*k+w]);
-     while(bits!=0u){
-      let j=w*32u+firstTrailingBit(bits);bits&=bits-1u;
-      let row=atomicLoad(&bins[j]);
-      let hit=results[(row>>16u)+countOneBits(row&((1u<<k)-1u))];
-      sum+=select(hit.b,hit.a,left);
-     }
-    }
-   }else{
-    for(var j=0u;j<u.n;j++){
-     if(dst[j].tags.x==0u||dst[j].tags.z==0u){continue;}
-     sum+=pairAt(j,k,select(1u,0u,left));
+ if(group.x<voxelGroups){
+  let i=group.x*4u+lane/16u;
+  let index=lane%16u;
+  let b=src[min(i,u.n-1u)];
+  let voxel=i<u.n && b.tags.x!=0u && b.tags.x!=2u && b.tags.z!=0u;
+  for(var base=0u;base<u.capsules;base+=16u){
+   var d=vec4f(0);
+   if(voxel && base+index<u.capsules){
+    let e=fitData[8u+base+index];
+    d=capsuleDelta(src[u32(e.x)],src[u32(e.y)],b,e.z,2u);
+   }
+   delta[lane]=d;
+   workgroupBarrier();
+   if(index==0u && voxel){
+    for(var j=0u;j<min(16u,u.capsules-base);j++){sum+=delta[lane+j];}
+   }
+   workgroupBarrier();
+  }
+  if(index==0u && i<u.n && b.tags.x!=2u){applyLimb(i,sum);}
+  return;
+ }
+ // The static incidence list omits non-capsule edges. Subdivision can
+ // activate voxels but never changes the articulated endpoint set.
+ let row=u.endpointBase+(group.x-voxelGroups)*u.endpointStride;
+ let i=adjacent[row];
+ if(lane==0u){degree=adjacent[row+1u];}
+ let n=workgroupUniformLoad(&degree);
+ for(var k=0u;k<n;k++){
+  if(lane<16u){atomicStore(&occupied[lane],0u);}
+  workgroupBarrier();
+  let e=edges[adjacent[row+2u+k]];
+  let a=src[e.ids.x];let b=src[e.ids.y];
+  let which=select(1u,0u,i==e.ids.x);
+  for(var j=lane;j<u.n;j+=64u){
+   if(src[j].tags.z==0u||src[j].tags.x==0u){continue;}
+   let d=capsuleDelta(a,b,src[j],e.data.w,which);
+   if(d.w>0.0){
+    delta[j]=d;
+    atomicOr(&occupied[j/32u],1u<<(j%32u));
+   }
+  }
+  workgroupBarrier();
+  // A parallel sum would reorder floating point contributions. Reduce
+  // only the occupied slots, in ascending voxel order like the reference.
+  if(lane==0u){
+   for(var word=0u;word<(u.n+31u)/32u;word++){
+    var bits=atomicLoad(&occupied[word]);
+    while(bits!=0u){
+     sum+=delta[word*32u+firstTrailingBit(bits)];
+     bits&=bits-1u;
     }
    }
   }
- }else if(b.tags.x!=0u && b.tags.z!=0u){
-  if(fast){
-   let row=atomicLoad(&bins[i]);let start=row>>16u;
-   for(var j=0u;j<countOneBits(row&65535u);j++){sum+=results[start+j].v;}
-  }else{
-   for(var k=0u;k<u.capsules;k++){sum+=pairAt(i,k,2u);}
-  }
+  workgroupBarrier();
  }
- return sum;
-}
-
-fn applyLimb(i:u32,sum:vec4f){
- if(i>=u.n){return;}
- var b=dst[i];
- if(b.tags.x==0u){return;}
- b.p=vec4f(b.p.xyz+sum.xyz/max(1.0,sum.w*.75),b.p.w);bounds(&b);
- dst[i]=b;
-}
-fn collisionIsland(lane:u32,seed:bool,reuse:bool){
- if(reuse){guardMotion(lane,256u);}
- else{buildBounds(lane,256u);}
- solveContacts(lane,seed,reuse);
- solveContacts(lane+256u,seed,reuse);
- storageBarrier();
- workgroupBarrier();
- // Recycle broad-phase scratch only when no body can still consult it.
- for(var j=lane;j<960u;j+=256u){atomicStore(&bins[j],0u);}
- if(lane<min(u.capsules,16u)){
-  let e=fitData[8u+lane];let a=dst[u32(e.x)].p.xyz;let b=dst[u32(e.y)].p.xyz;
-  limitsLo[lane]=min(a,b)-vec3f(e.z);limitsHi[lane]=max(a,b)+vec3f(e.z);
- }
- workgroupBarrier();
- if(u.capsules<=16u){
-  for(var i=lane;i<u.n;i+=256u){queueVoxel(i);}
- }
- workgroupBarrier();
- let count=atomicLoad(&queued);
- let fast=false;
- // Use the reference's scalar expression for every receiver. Reservations
- // determine addresses only, never the order in which impulses are added.
- if(fast && lane<count){
-  let job=atomicLoad(&bins[512u+lane]);let i=job>>4u;let k=job&15u;
-  let hit=PairDelta(pairAt(i,k,0u),pairAt(i,k,1u),pairAt(i,k,2u));
-  results[lane]=hit;
-  if(hit.v.w>0.0){atomicOr(&bins[704u+k*16u+i/32u],1u<<(i%32u));}
- }
- workgroupBarrier();
- // Overflow takes the complete reference path. All receivers must finish
- // reading the same post-body snapshot before either half is committed.
- var first=vec4f(0);var second=vec4f(0);
- if(lane<u.n){first=limbSum(lane,fast);}
- if(lane+256u<u.n){second=limbSum(lane+256u,fast);}
- storageBarrier();
- applyLimb(lane,first);
- applyLimb(lane+256u,second);
-}
-@compute @workgroup_size(256) fn seedIsland(@builtin(local_invocation_index) lane:u32){
- collisionIsland(lane,true,false);
-}
-@compute @workgroup_size(256) fn reuseIsland(@builtin(local_invocation_index) lane:u32){
- collisionIsland(lane,false,true);
-}
-@compute @workgroup_size(256) fn plainIsland(@builtin(local_invocation_index) lane:u32){
- collisionIsland(lane,false,false);
+ if(lane==0u){applyLimb(i,sum);}
 }
 @compute @workgroup_size(64) fn finish(@builtin(global_invocation_id) gid:vec3u){
  let i=gid.x;if(i>=u.n){return;}var b=src[i];if(b.tags.x==0u){dst[i]=b;return;}bounds(&b);
@@ -715,7 +571,7 @@ export async function connect(timestamps = false) {
         ["storage", 1],
         ["read-only-storage", 2],
         ["storage", 3],
-        ["storage", 4],
+        ["read-only-storage", 4],
         ["uniform", 5],
         ["read-only-storage", 6],
         ["read-only-storage", 7],
@@ -735,11 +591,7 @@ export async function connect(timestamps = false) {
       "projectRig",
       "projectRigCore",
       "contact",
-      "seedContacts",
-      "reuseContacts",
-      "seedIsland",
-      "reuseIsland",
-      "plainIsland",
+      "limbContact",
       "finish",
     ])
       pipes[entryPoint] = await device.createComputePipelineAsync({
@@ -800,8 +652,7 @@ export class GPUCrash {
     this.b = [buf(this.bytes, RW), buf(this.bytes, RW)];
     this.edge = buf(Math.max(32, this.ne * 32), RW);
     this.es = buf(this.edgeBytes, RW);
-    // Static link table followed by an anchor and 32-bit words per receiver.
-    this.link = buf(this.n * (this.n + 4 + Math.ceil(this.n / 32)) * 4, RW);
+    this.link = buf(this.n * this.n * 4, RW);
     const lists = Array.from({ length: this.n }, () => []);
     scene.bonds.forEach((e, i) => {
       lists[e.a].push(i);
@@ -817,14 +668,8 @@ export class GPUCrash {
     });
     this.endpointBase = this.n * this.stride + 3 + coreSlots.length;
     this.endpointStride = Math.max(2, ...receivers.map((row) => row.length));
-    const adjacent = new Uint32Array(this.endpointBase + this.endpointStride * receivers.length + this.n);
-    for (const panel of scene.panels ?? []) {
-      const [a, b, c] = panel;
-      if (panel.length === 3 && a >= 0 && c < this.n && b === a + 1 && c === a + 2 &&
-          panel.every((i) => scene.particles[i].group === 3 && !adjacent[adjacent.length - this.n + i])) {
-        adjacent.fill(a + 1, adjacent.length - this.n + a, adjacent.length - this.n + c + 1);
-      }
-    }
+    this.limbGroups = Math.ceil(this.n / 4) + receivers.length;
+    const adjacent = new Uint32Array(this.endpointBase + this.endpointStride * receivers.length);
     adjacent.set([coreSlots.length, ...coreSlots, receivers.length], this.n * this.stride + 1);
     receivers.forEach((row, i) => adjacent.set(row, this.endpointBase + i * this.endpointStride));
     // Store the immutable car prefix after the adjacency table. A splitting
@@ -845,7 +690,7 @@ export class GPUCrash {
     // can wake during a later subdivision. Otherwise keep the split passes.
     const rigIds = new Set(receivers.map(([id]) => id));
     const coreIds = new Set(coreSlots);
-    this.fused = this.ne <= 1024 && this.dummyRig && this.coreCount > 0 && rigIds.size <= 64 &&
+    this.fused = this.dummyRig && this.coreCount > 0 && rigIds.size <= 64 &&
       coreSlots.every((id) => !rigIds.has(id) && scene.particles[id].m > 0) &&
       [...angles, ...hinges].every((joint) => joint.ids.every((id) => rigIds.has(id))) &&
       (scene.subdivision ?? []).every(({ parent, children }) =>
@@ -992,7 +837,6 @@ export class GPUCrash {
       friction = 0.998,
       skipConstraints = false,
       skipContacts = false,
-      reuseContacts = true,
       skipCore = false,
       skipLimbs = false,
       skipRig = false,
@@ -1031,7 +875,7 @@ export class GPUCrash {
           // The layered dummy projection writes the current buffer in place.
           const binding = entry === "projectDummy" ? 1 - this.index : this.index;
           pass.setBindGroup(0, this.groups[binding]);
-          const groups = entry.endsWith("Island") ? 1 : Math.ceil(n / 64);
+          const groups = entry === "limbContact" ? this.limbGroups : Math.ceil(n / 64);
           pass.dispatchWorkgroups(groups);
           this.workgroups += groups;
           this.dispatches++;
@@ -1045,7 +889,7 @@ export class GPUCrash {
             if (!skipConstraints) {
               const fit = !skipCore && this.coreCount && k % 2 === 0;
               if (this.fused && !skipRig) {
-                dispatch(fit ? "projectRigCore" : "projectRig", true, 128);
+                dispatch(fit ? "projectRigCore" : "projectRig", true, this.n + (fit ? 128 : 64));
               } else {
                 dispatch("project");
                 if (this.dummyRig && !skipRig) dispatch("projectDummy", false, 1);
@@ -1056,12 +900,8 @@ export class GPUCrash {
               }
             }
             if (!skipContacts) {
-              // Damage and subdivision precede the first projection each tick.
-              if (this.capsuleCount && !skipLimbs) {
-                dispatch(!reuseContacts ? "plainIsland" : k === 0 ? "seedIsland" : "reuseIsland");
-              } else {
-                dispatch(!reuseContacts ? "contact" : k === 0 ? "seedContacts" : "reuseContacts");
-              }
+              dispatch("contact");
+              if (this.capsuleCount && !skipLimbs) dispatch("limbContact");
             }
           }
           dispatch("finish");

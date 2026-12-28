@@ -8,11 +8,8 @@
 
 ## [Unreleased]
 
-- Restore ordered per-receiver constraint and capsule arithmetic in the combined C5 candidate after physical replay drift (#48).
-- Combine C5 contact stages, share bond stresses and add benchmarkVoxelLattice for mixed-material 3D loading (#48).
-- Queue limb pairs once per iteration with dense fallback. Add a GPU island benchmark for translation and opposing loads (#48).
-
-- Reuse per-tick GPU body-contact candidates with a per-projection movement guard and ordered fallback (#48).
+- Restore the D crash reference. Add benchmarkC5Impact for spatial activation, crush, panel failure and balance diagnostics on the coupled C5 shell (#48).
+- Add independent GPU island and mixed-material lattice benchmarks for translation and opposing loads (#48).
 
 - Fuse disjoint C5 constraint workgroups while retaining separate global contact passes and a topology fallback (#48).
 

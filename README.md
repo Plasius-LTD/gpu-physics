@@ -315,20 +315,25 @@ The default C5 fixture uses a reinforced lower service cover with breakaway
 clips opposite a brittle panel. Both can still fail under load. The intact
 release, brittle fracture and eight-child checks remain mandatory.
 
-The crash solver rebuilds its GPU body-contact candidate list after damage,
-subdivision and the first projection of each tick. Later iterations check
-both bodies' displacement before reusing a candidate. A body outside the
-40 mm allowance gets a full scan and becomes a candidate for all neighbours.
-The margin affects filtering only. It does not allow penetration, put bodies
-to sleep, or change capsule, stress or fracture resolution. These contacts
-remain discrete. See [the design notes](docs/design/scenes.md) for limits.
+The full crash uses the D reference shader. The physically exact K
+control was rejected for speed. The alternative structural test below
+does not replace the crash verifier.
 
-C5 combines panel prediction with direct per-receiver projection and
-capsule resolution. The previous shared stress vectors and queued
-capsule corrections changed the trajectory on Apple Metal. The combined
-candidate keeps the same scheduling and scratch setup as the isolated
-controls while disabling both arithmetic shortcuts. Its hardware replay
-and timing must be assessed together before adoption.
+```js
+import { benchmarkC5Impact } from "@plasius/gpu-physics/scenes";
+const options = { copies: 2, loadedFraction: 0.5 };
+const selective = await benchmarkC5Impact(options);
+const full = await benchmarkC5Impact({ ...options, reference: true });
+if (selective.stateSha256 !== full.stateSha256) throw Error("Impact drift");
+console.log(selective.work, selective.resident.summary.totalMs);
+```
+
+Each copy models 215 C5 shell and panel cells, 981 bonds and an infinite
+frontal platen. One of these two shells hits the platen while the other
+translates freely. Each cell can move in three dimensions. The test checks
+reciprocal damage history, momentum balance, energy and free flight.
+See [the design notes](docs/design/scenes.md) for the experimental force
+law, the active tiles and the omitted occupant and secondary contacts.
 
 For an independent scaling test, run the following in a secure WebGPU page.
 

@@ -44,6 +44,10 @@ Do not infer physical GPU throughput from software adapter timings.
 
 ### Bounded capture and contact cost
 
+The current full solver is D (17302b4). Sections on later queue, fusion
+and cache experiments describe historical controls only. See the final
+section for the independent structural benchmark.
+
 A capture encodes one pass per requested snapshot. Consecutive fixed steps
 inside a snapshot share a pass. All snapshots use one queue submission and
 one mapping of a reusable staging buffer. The public limit is 12 snapshots
@@ -205,7 +209,7 @@ earlier lower-load 4196d7c run have very different operating conditions.
 Neither establishes the 5 ms goal. Repeat the hardware checks on each
 new build.
 
-### GPU candidate reuse
+### Historical GPU candidate reuse · reproduce only from e2af976
 
 The first body-contact pass of each fixed tick runs after damage, activation
 of any children, and projection. It records the exact input position and
@@ -342,3 +346,61 @@ Require local activation on balanced compression, propagation to remote
 bonds, topology changes and wake on moving supports. Keep a full-work
 fallback for uncertain bounds or stresses. No general rigid-island or
 authoritative PVOX claim follows from the isolated lattice benchmark.
+
+### Spatial C5 structural test · L
+
+The full C5 verifier uses D again. K restored the physical replay but
+its M2 Max resident p95 was 188.5 ms against D at 62.9 and 72.8 ms.
+Fewer workgroups alone proved an unreliable performance indicator.
+
+benchmarkC5Impact selects all 191 occupied chassis voxels and all 24
+panel cells from makeScene. It keeps 981 original bonds including
+cross-region attachments. There are 61 groups per shell, with one
+16-lane GPU workgroup per 0.8 m rest-space tile or three-cell panel.
+Each 120 Hz tick has 16 symplectic Euler substeps. Adjacent groups read
+the same previous buffer and write only their own cells. Each active
+bond is evaluated from both ends using equal and opposite directions.
+The two directed histories must match at every mapped frame.
+
+In the moving frame an undisturbed tile has exactly zero displacement
+and velocity. Its front bound sweeps towards a frictionless plane at
+the original C5 barrier's near X face. Crossing the plane or having an
+active linked neighbor activates the tile. The previous-buffer stencil
+can propagate changes by one bond per substep, including across tiles.
+Wake is permanent. No compression or force cancellation can put a
+disturbed tile to sleep. Broken edges stay in the wake graph for safety.
+All groups still dispatch. Count active tile solves separately from
+launched groups, and directed adjacency visits separately from contacts.
+Contact counts refer to cell/substep projections. The active set can
+expand to the whole shell after impact.
+
+Accelerations use an experimental axial spring and dashpot. Base
+stiffnesses for chassis, crush and clip bonds are 90000, 45000 and
+9000 N/m times C5 stiffness factors, with damping 45 N s/m. A uniform
+structural stiffness on clips did not release a mount in the first
+trial. Clips were then assigned one tenth the structural stiffness.
+Retain dimensionless C5 failure limits, separate cohesive and mount
+damage, and plastic shortening. These parameters are uncalibrated.
+The platen removes incoming normal velocity. It does no positive work.
+
+Acceptance compares selective and full refinement on the same adapter.
+Require matching final bytes except tile work counters, matching physical
+trace metrics, zero free-flight displacement in the moving frame, uniform
+clock advance, no wall intrusion above 10 micrometres after projection,
+and equal reciprocal damage. Per shell the momentum residual including
+platen impulse must remain below 0.1% of initial momentum. Kinetic plus
+recoverable elastic energy must not exceed 102.5% of initial kinetic
+energy at a sampled frame. These are engineering limits for sampled
+integration error. They do not establish continuous conservation. Loaded
+runs require impact, permanent crush, mount failure and transmitted rear
+strain. Test free translation, one loaded shell, and mixed copies.
+Copies are independent collision domains. Compare resident GPU and wall
+times separately from mapped CPU validation.
+
+There is no angular aggregate, self-collision, ground, wheel, occupant,
+secondary body impact or subdivision in this slice. Released material
+continues dynamically against the platen only. The next integration needs
+swept contact candidates across moving domains, reciprocal impulses and
+angular inertia, active-set expansion on new contacts, articulation and
+fracture child insertion. Compare each with a full-work oracle before
+considering a replacement for D. Keep D's coupled checks mandatory.

@@ -201,7 +201,7 @@ test("C5 bounds requests and releases buffers even when setup or readback fails"
     const pending = solver.run(5);
     await assert.rejects(solver.run(1), /concurrent/);
     await assert.rejects(pending, /invalid frame/);
-    assert.equal(conn.dispatchCount(), 180);
+    assert.equal(conn.dispatchCount(), 260);
   } finally {
     solver.destroy();
   }
@@ -230,7 +230,7 @@ for (const id of ["closed", "crash"]) {
     const pending = session.step();
     await assert.rejects(session.step(), /busy/);
     await assert.rejects(pending, /readback did not advance/);
-    assert.equal(conn.dispatchCount(), id === "crash" ? 36 : 6);
+    assert.equal(conn.dispatchCount(), id === "crash" ? 52 : 6);
     assert.ok(conn.buffers.length > 0 && conn.buffers.every((b) => b.destroyed));
     assert.equal(conn.device.destructions, 1);
     await assert.rejects(session.step(), /disposed/);
@@ -272,7 +272,7 @@ for (const id of ["closed", "crash"]) {
         const batch = session.capture(3, 2);
         await assert.rejects(session.step(), /busy/);
         const frames = await batch;
-        const perTick = id === "closed" ? 6 : 36;
+        const perTick = id === "closed" ? 6 : 52;
         assert.deepEqual(
           frames.map((f) => f.ticks),
           [2, 4, 6],
@@ -292,11 +292,13 @@ for (const id of ["closed", "crash"]) {
           const { bindings } = calls;
           for (let tick = 0; tick < 6; tick++) {
             for (let k = 0; k < 16; k++) {
-              const i = tick * perTick + 3 + k * 2;
-              const [projection, body] = bindings.slice(i, i + 2);
+              const i = tick * perTick + 3 + k * 3;
+              const [projection, body, limb] = bindings.slice(i, i + 3);
               assert.equal(projection[0], k % 2 ? "projectRig" : "projectRigCore");
-              assert.equal(body[0], k === 0 ? "seedIsland" : "reuseIsland");
+              assert.equal(body[0], "contact");
+              assert.equal(limb[0], "limbContact");
               assert.equal(projection[1][1].resource.buffer, body[1][0].resource.buffer);
+              assert.equal(body[1][1].resource.buffer, limb[1][0].resource.buffer);
             }
           }
         }
@@ -323,15 +325,15 @@ test("Oversized crash fixtures cannot silently exceed the GPU bounds table", (t)
 });
 
 
-test("C5 resolves ordered limb contacts in the body workgroup", async (t) => {
+test("C5 dispatches disjoint voxel and articulated endpoint jobs", async (t) => {
   const { calls } = noOpDevice(t, true);
   const session = await openPhysicsScene("crash");
   try {
     await session.step();
-    const limbs = calls.groups.filter(([entry]) => entry.endsWith("Island"));
+    const limbs = calls.groups.filter(([entry]) => entry === "limbContact");
     assert.equal(limbs.length, 16);
-    // One cooperative group shares ordered receiver results.
-    assert.ok(limbs.every(([, n]) => n === 1));
+    // Four voxel receivers per group plus one cooperative group per endpoint.
+    assert.ok(limbs.every(([, n]) => n === Math.ceil(338 / 4) + 15));
   } finally {
     session.dispose();
   }
@@ -344,30 +346,8 @@ test("A joint referencing a chassis body keeps the separate projection passes", 
   const solver = new GPUCrash(await connect(), scene);
   try {
     await solver.run(1);
-    assert.equal(conn.dispatchCount(), 68);
+    assert.equal(conn.dispatchCount(), 84);
     assert.equal(conn.calls.groups.filter(([name]) => name === "projectDummy").length, 16);
-  } finally {
-    solver.destroy();
-  }
-});
-
-test("Each tick rebuilds contacts after fracture and before reuse, even across captures", async (t) => {
-  const conn = noOpDevice(t, true);
-  const solver = new GPUCrash(await connect(), makeScene());
-  try {
-    await solver.run(2);
-    await solver.run(1, { skipConstraints: true });
-    await solver.run(1, { reuseContacts: false });
-    const stages = conn.calls.groups.map(([name]) => name);
-    assert.equal(stages.filter((name) => name === "seedIsland").length, 3);
-    assert.equal(stages.filter((name) => name === "reuseIsland").length, 45);
-    assert.equal(stages.filter((name) => name === "plainIsland").length, 16);
-    for (const [i, stage] of stages.entries()) {
-      if (stage === "subdivide") {
-        assert.ok(["projectRigCore", "seedIsland"].includes(stages[i + 1]));
-      }
-      if (stage === "reuseIsland") assert.ok(["projectRigCore", "projectRig", "reuseIsland", "finish"].includes(stages[i + 1]));
-    }
   } finally {
     solver.destroy();
   }
@@ -403,21 +383,31 @@ for (const [name, benchmark, reason] of [
   );
 }
 
-test("the coupled shader combines the pinned panel, direct projection and direct contact controls", async (t) => {
+test("the C5 shell rejects an inactive GPU and frees ping-pong storage", async (t) => {
+  const { benchmarkC5Impact } = await import("../src/scenes.js");
+  const { calls, device, buffers } = noOpDevice(t);
+  device.queue.onSubmittedWorkDone = async () => {};
+  device.createComputePipelineAsync = async () => ({ getBindGroupLayout() {} });
+  await assert.rejects(benchmarkC5Impact(), /clock/);
+  assert.equal(calls.groups.length,320);
+  assert.ok(calls.groups.every(([, n]) => n === 61));
+  assert.equal(calls.maps,1);
+  assert.ok(buffers.length && buffers.every((b) => b.destroyed));
+  assert.equal(device.destructions,1);
+});
+
+test("full crash entry keeps D's physically qualified WGSL separate from the structural benchmark", async (t) => {
   const { createHash } = await import("node:crypto");
-  const { device } = noOpDevice(t, true);
-  let shader;
+  const { device } = noOpDevice(t);
   const create = device.createShaderModule;
+  let digest;
   device.createShaderModule = (descriptor) => {
-    shader = descriptor.code;
+    digest = createHash("sha256").update(descriptor.code).digest("hex");
     return create(descriptor);
   };
   const session = await openPhysicsScene("crash");
   try {
-    // Compare the exact module sent to WebGPU against the independently
-    // composed P + S-direct + C-direct controls from the isolation kit.
-    assert.equal(createHash("sha256").update(shader).digest("hex"),
-      "2785fbc31ab3cf6f22f01cdc660521c8cd5d60ca12597c520f9c66dad679c33a");
+    assert.equal(digest, "c8e9360d17de4ab3fe3560f9b8dbdc11ca9399418c4b280781c8b21291fce86f");
   } finally {
     session.dispose();
   }

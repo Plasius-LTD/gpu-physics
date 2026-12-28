@@ -320,3 +320,51 @@ export function benchmarkVoxelLattice(options?: {
   reference?: boolean;
   onProgress?: (progress: BenchmarkProgress) => void;
 }): Promise<LatticeBenchmark>;
+
+export interface C5ImpactSample {
+  ticks: number;
+  /** Unloaded carrier translation, metres. */
+  translation: number;
+  /** Cell/substep contact events. */
+  contacts: number;
+  /** Accumulated longitudinal impulse delivered to platen, N s. */
+  impulse: number;
+  plastic: number;
+  mountFailures: number;
+  materialFailures: number;
+  peakStrain: number;
+  remoteStrain: number;
+  peakCorrection: number;
+  /** Largest per-shell momentum residual normalized by incoming momentum. */
+  momentumError: number;
+  /** Largest per-shell kinetic plus elastic energy / incoming kinetic energy. */
+  energyRatio: number;
+  /** Active tile substeps, including already activated neighbors. */
+  solves: number;
+  /** Directed adjacency visits including broken links. */
+  projections: number;
+  dispatches: number;
+  workgroups: number;
+}
+export interface C5ImpactBenchmark extends Omit<SceneBenchmark,"id"|"submitted"> {
+  id: "impact";
+  copies: number;
+  loaded: number;
+  tiles: number;
+  cells: number;
+  bonds: number;
+  work: C5ImpactSample;
+  trace: C5ImpactSample[];
+  stateSha256: string;
+  reference: boolean;
+}
+/** Separate structural test, no occupant, secondary contacts or gravity. */
+export function benchmarkC5Impact(options?: {
+  /** 1–16 independent C5 shells, default 1. */
+  copies?: number;
+  /** 0–1 rounded to whole shells, default 1. */
+  loadedFraction?: number;
+  /** Evaluate all tiles, including undisturbed ones. */
+  reference?: boolean;
+  onProgress?: (progress: BenchmarkProgress) => void;
+}): Promise<C5ImpactBenchmark>;
