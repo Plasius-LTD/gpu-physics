@@ -582,11 +582,11 @@ export function auditImpact(
     bondEvaluations: activeSteps * mesh.edges,
     dispatches:
       (ticks / 2) *
-        (1 +
+        ((mesh.clock ? 0 : 1) +
           (reference || loaded ? (mesh.balls && !mesh.fused ? 96 : 64) : 0)) -
       96 * flying,
     workgroups:
-      ticks / 2 +
+      (mesh.clock ? 0 : ticks / 2) +
       activeSteps *
         (Math.ceil(mesh.edges / 64) +
           (mesh.partitioned
@@ -630,7 +630,7 @@ function engine(device, pipe, mesh, copies, loaded, reference, work, trace) {
       0,
       copies,
       subdivisions * 2,
-      mesh.mixed ? 85 : 255,
+      mesh.mixed ? 0x55555555 : 0xffffffff,
       0,
     ]);
     new Float32Array(params.buffer).set(
@@ -770,16 +770,20 @@ function engine(device, pipe, mesh, copies, loaded, reference, work, trace) {
         if (count !== 1 || stride !== 2)
           throw Error("Expected a two-tick frame");
         const encoder = device.createCommandEncoder();
-        let pass = encoder.beginComputePass(
-          probe.stage?.(
-            ticks / 2 < (mesh.flight ?? 0) ? "flight" : "classify",
-            1,
-          ) ?? probe.pass,
-        );
+        let pass = mesh.clock
+          ? null
+          : encoder.beginComputePass(
+              probe.stage?.(
+                ticks / 2 < (mesh.flight ?? 0) ? "flight" : "classify",
+                rows,
+              ) ?? probe.pass,
+            );
         function stage(name, count) {
           if (probe.stage) {
-            pass.end();
-            pass = encoder.beginComputePass(probe.stage(name, count));
+            pass?.end();
+            pass = encoder.beginComputePass(probe.stage(name, count * rows));
+          } else if (!pass) {
+            pass = encoder.beginComputePass(probe.pass);
           }
         }
         if (ticks / 2 < (mesh.flight ?? 0)) {
@@ -787,10 +791,12 @@ function engine(device, pipe, mesh, copies, loaded, reference, work, trace) {
           pass.setBindGroup(0, groups[4]);
           pass.dispatchWorkgroups(1);
         } else {
-          pass.setPipeline(pipe[0]);
-          for (const island of islands) {
-            pass.setBindGroup(0, island.groups[0]);
-            pass.dispatchWorkgroups(1, rows);
+          if (!mesh.clock) {
+            pass.setPipeline(pipe[0]);
+            for (const island of islands) {
+              pass.setBindGroup(0, island.groups[0]);
+              pass.dispatchWorkgroups(1, rows);
+            }
           }
           // When the fixture has no platen at all only the carrier can
           // advance. Otherwise GPU-written counts compact the active shells.
@@ -990,6 +996,15 @@ export async function benchmarkC5RigidImpact({
 export async function diagnoseC5GroundTorque({ reference = false } = {}) {
   return runImpact({ reference }, false, true);
 }
+const gridModes = [
+  "grid",
+  "grid-fused",
+  "grid-clock",
+  "grid-dual",
+  "grid-mask",
+  "grid-fast",
+];
+const gridSizes = [1, 2, 4, 8, 16, 32, 64];
 function cabinOptions(split, mode) {
   if (
     typeof split !== "boolean" ||
@@ -1002,8 +1017,7 @@ function cabinOptions(split, mode) {
       "q-ground",
       "fused",
       "partitioned",
-      "grid",
-      "grid-fused",
+      ...gridModes,
       "fused-wall",
     ].includes(mode)
   )
@@ -1019,11 +1033,9 @@ export async function benchmarkC5Cabin({
 } = {}) {
   if (typeof split !== "boolean") throw new RangeError("Invalid subdivision");
   if (
-    ![1, 2, 4, 8].includes(replicas) ||
+    !(gridModes.includes(mode) ? gridSizes : [1, 2, 4, 8]).includes(replicas) ||
     (replicas > 1 &&
-      !["fused", "partitioned", "fused-wall", "grid", "grid-fused"].includes(
-        mode,
-      ))
+      !["fused", "partitioned", "fused-wall", ...gridModes].includes(mode))
   )
     throw new RangeError("Invalid cabin scale");
   return runImpact({ reference, onProgress }, false, false, true, {
@@ -1065,10 +1077,13 @@ async function runImpact(
         "q-ground",
         "fused-wall",
       ].includes(coupled.mode);
-      mesh.grid = mesh.rig.cabin.grid = ["grid", "grid-fused"].includes(
+      mesh.grid = mesh.rig.cabin.grid = gridModes.includes(coupled.mode);
+      mesh.mixed = recording?.mixed;
+      mesh.clock = mesh.rig.cabin.clock = ["grid-clock", "grid-fast"].includes(
         coupled.mode,
       );
-      mesh.mixed = recording?.mixed;
+      mesh.rig.cabin.dual = ["grid-dual", "grid-fast"].includes(coupled.mode);
+      mesh.rig.cabin.masked = ["grid-mask", "grid-fast"].includes(coupled.mode);
       mesh.partitioned = mesh.rig.cabin.partitioned =
         coupled.mode === "partitioned" || coupled.mode === "grid";
       if (mesh.partitioned && mesh.cells.length !== 242)
@@ -1319,6 +1334,36 @@ async function physicalHash(bytes, mesh, copies) {
   ).join("");
   return stateSha256;
 }
+// Same grid schedule and WGSL as the benchmark. Only sampled frames
+// split the passes for timestamps. Discard the geometry before export.
+export async function profileC5Grid({
+  mode = "grid-fused",
+  replicas = 1,
+  split = true,
+  reference = false,
+} = {}) {
+  if (!gridModes.includes(mode) || !gridSizes.includes(replicas))
+    throw new RangeError("Invalid grid profile");
+  const r = await runImpact(
+    { reference },
+    false,
+    false,
+    true,
+    { ...cabinOptions(split, mode), replicas },
+    { profile: true },
+  );
+  return {
+    mode,
+    replicas,
+    split,
+    reference,
+    adapter: r.adapter,
+    software: r.software,
+    stateSha256: r.stateSha256,
+    stages: r.stages,
+    trace: r.frames.slice(1).map((f) => f.row),
+  };
+}
 export function captureC5Cabin({
   split = true,
   reference = false,
@@ -1448,7 +1493,11 @@ export async function diagnoseC5Grid({
   replicas = 2,
   reference = false,
 } = {}) {
-  if (!["grid", "grid-fused"].includes(mode) || ![2, 4, 8].includes(replicas))
+  if (
+    !gridModes.includes(mode) ||
+    !gridSizes.includes(replicas) ||
+    replicas === 1
+  )
     throw new RangeError("Invalid isolation grid");
   const intact = [],
     ledger = { sum: new Float64Array(6) };

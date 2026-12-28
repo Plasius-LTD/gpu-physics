@@ -440,7 +440,7 @@ export interface C5CabinBenchmark extends Omit<C5RigidBenchmark,"work"|"trace"> 
 }
 /** Coupled four-wheel C5 with passenger capsules and one eligible panel voxel. */
 export function benchmarkC5Cabin(options?:{
-  replicas?:1|2|4|8;
+  replicas?:1|2|4|8|16|32|64;
   mode?:CabinMode;
   split?:boolean;
   reference?:boolean;
@@ -466,7 +466,7 @@ export interface CabinRecording {
 /** Independent 60 Hz capture. baseline restores P. Pass mode wall to isolate the Q child impulse. */
 export function captureC5Cabin(options?:{split?:boolean;reference?:boolean;profile?:boolean;unconstrained?:boolean;mode?:CabinMode}):Promise<CabinRecording>;
 
-export type CabinMode="baseline"|"wall"|"prune"|"flight"|"q-ground"|"q"|"fused"|"partitioned"|"fused-wall"|"grid"|"grid-fused";
+export type CabinMode="baseline"|"wall"|"prune"|"flight"|"q-ground"|"q"|"fused"|"partitioned"|"fused-wall"|GridMode;
 export interface CabinComparison {
  split:boolean;
  compared:number;
@@ -495,8 +495,11 @@ export function diagnoseC5Fragments(options?:{mode?:"baseline"|"wall";reference?
 }>;
 
 /** Deliberately mix split-enabled even rows with intact odd rows. */
-export function diagnoseC5Grid(options?:{mode?:"grid"|"grid-fused";replicas?:2|4|8;reference?:boolean}):Promise<{
- mode:"grid"|"grid-fused";replicas:number;reference:boolean;adapter:AdapterDetails;software:boolean;
+export function diagnoseC5Grid(options?:{mode?:GridMode;replicas?:2|4|8|16|32|64;reference?:boolean}):Promise<{
+ mode:GridMode;replicas:number;reference:boolean;adapter:AdapterDetails;software:boolean;
  split:{stateSha256:string;trace:C5CabinFrame[]};
  intact:{stateSha256:string;trace:C5CabinFrame[]};
 }>;
+
+export type GridMode="grid"|"grid-fused"|"grid-mask"|"grid-dual"|"grid-clock"|"grid-fast";
+export function profileC5Grid(options?:{mode?:GridMode;replicas?:1|2|4|8|16|32|64;split?:boolean;reference?:boolean}):Promise<Pick<CabinRecording,"adapter"|"software"|"reference"|"split"|"stages"|"stateSha256">&{mode:GridMode;replicas:number;trace:C5CabinFrame[]}>;

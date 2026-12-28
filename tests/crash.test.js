@@ -592,3 +592,19 @@ test("alternating grid rejects incomplete rows and a suppressed clock",async t=>
  await assert.rejects(diagnoseC5Grid({replicas:4}),/clock/);
  assert.ok(buffers.every(b=>b.destroyed));
 });
+
+test("grid experiments vary one stage and retain independent large batches",async t=>{
+ const {benchmarkC5Cabin,profileC5Grid}=await import("../src/scenes.js");
+ const {device,calls,buffers}=noOpDevice(t);
+ device.queue.onSubmittedWorkDone=async()=>{};
+ device.createComputePipelineAsync=async({compute})=>({name:compute.entryPoint,getBindGroupLayout(){}});
+ for(const [mode,replicas,clock] of [["grid-fused",16,false],["grid-clock",32,true],["grid-dual",2,false],["grid-mask",1,false],["grid-fast",64,true]]){
+  calls.grid=[];
+  await assert.rejects(benchmarkC5Cabin({mode,replicas}),/clock/);
+  assert.equal(calls.grid.length,clock?640:650);
+  assert.deepEqual(calls.grid.slice(clock?0:1,clock?2:3),[["evaluate",17,replicas],["exchange",1,replicas]]);
+ }
+ await assert.rejects(benchmarkC5Cabin({mode:"grid",replicas:128}),/scale/);
+ await assert.rejects(profileC5Grid({mode:"flight"}),/grid profile/);
+ assert.ok(buffers.every(b=>b.destroyed));
+});

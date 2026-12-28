@@ -8,6 +8,8 @@
 
 ## [Unreleased]
 
+- Isolate cabin contact bins, rolling-body updates and clock scheduling, add compact stage profiles and extend grid scaling to 64 cabins (#48).
+
 - Batch coupled cabins on a two-dimensional GPU grid and audit alternating fracture policies for row isolation (#48).
 
 - Trace child overlap at subdivision and later compression without altering solver kernels (#48).

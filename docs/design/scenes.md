@@ -819,3 +819,34 @@ parity every frame. Time ordinary batches separately on a nonfallback
 adapter with timestamp queries. Repeat in reverse order and report
 whole-batch median and p95 for GPU and wall separately. Keep p95
 below 5 ms for two fixed ticks as a pending single-cabin target.
+
+### V · Single-cabin latency and saturation
+
+Use U grid-fused as the control. The experiments retain every force
+evaluation and both fixed ticks. A sleeping contact does not imply a
+sleeping bond. Tiny differences in reaction forces can move a fracture
+by several substeps. Keep the existing force accumulation and material
+history even when contact masks are empty.
+
+- grid-clock publishes the clock at the last exchange after contact
+  readers and before advance. The active carrier always has zero
+  skipped displacement. This removes the classify dispatch.
+- grid-dual lets two lanes integrate the independent spheres using
+  the same frozen pair impulse. The final reduction barrier makes
+  lane zero's results visible before lane one consumes them.
+- grid-mask uses the existing three-axis bins only for contact selection.
+  It keeps P's wall law, force gather, gravity and advance. Rebuild bins
+  after release on each substep, traverse set bits in increasing order
+  and intersect conservative axis projections. Wheel and vehicle radius
+  bounds are fixture-specific and tested. Full mode enumerates all pairs.
+- grid-fast combines these three experimental changes. Test it independently.
+
+Use profileC5Grid on the same device for each schedule. The 25 sampled
+frames split passes to obtain diagnostic timestamps, so their totals
+cannot substitute for the ordinary resident run. Null timestamps mean
+the feature or physical adapter was unavailable. Compare both fracture
+settings, exhaustive mode and a four-row alternating run before timing.
+Require matching same-device P physical fields and digest at all sizes.
+Measure 1, 2, 4, 8, 16, 32, 64 and reverse. Keep the 5 ms single-car
+wall p95 target independent of batch throughput. Each clock-folded
+batch now issues 64 dispatches per frame with 576 groups per cabin.

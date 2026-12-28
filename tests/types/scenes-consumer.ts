@@ -12,6 +12,7 @@ import {
   diagnoseC5Cabin,
   diagnoseC5Fragments,
   diagnoseC5Grid,
+  profileC5Grid,
   verifyPhysicsScenes,
   STEP,
   type Vec3,
@@ -62,3 +63,4 @@ async function review() {
   await openPhysicsScene("cpu");
 }
 void review;
+void profileC5Grid({mode:"grid-fast", replicas:32}).then(p=>p.stages.map(s=>s.work));

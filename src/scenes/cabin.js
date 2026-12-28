@@ -54,7 +54,7 @@ fn live(i:u32)->bool{
 `;
 }
 
-export const releaseShader = ({ sparse }) => `
+export const releaseShader = ({ sparse, masked }) => `
  if(i==0u && state[parentId].d.w==0. && breaking()){
    let d=state[parentId].d.xyz;let v=state[parentId].v;
    state[parentId].d.w= -(pose[0].z+v.w+1.);
@@ -68,7 +68,7 @@ export const releaseShader = ({ sparse }) => `
  }
  storageBarrier();
 ${
-  sparse
+  sparse || masked
     ? ` if(u.full==0u && i<111u){markBins(i/3u,i%3u);}
 `
     : ` if(i==0u){
@@ -89,6 +89,7 @@ export function contactShader({
   capsules,
   unconstrained,
   sparse,
+  masked,
   partitioned,
 }) {
   const target = partitioned ? "transfer." : "";
@@ -97,7 +98,7 @@ export function contactShader({
 const person=${start}u;
 const links=array<vec3f,14>(${capsules.map(([a, b, r]) => "vec3f(" + a + ".," + b + ".," + r + ")").join(",")});
 ${
-  sparse
+  sparse || masked
     ? `// Three axes, two bitsets per bin. Wrapped bins add only false positives.
 var<workgroup> bins:array<atomic<u32>,384>;
 fn cellBin(x:f32)->i32{return i32(floor(x*8.));}
@@ -180,7 +181,7 @@ ${
 fn localContacts(i:u32)->vec3f{
  var sum=vec3f(0);
 ${
-  sparse
+  sparse || masked
     ? ` let p=centre(i);
  if(i<191u||i>=firstChild){
   var m=select(mask(p,0u),0x1fffffffu,u.full!=0u);

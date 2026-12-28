@@ -138,3 +138,11 @@ One shared command stream preserves substep boundaries. The mapped
 audit unpacks storage by binding and checks replicas including a
 mixed-fracture control. This trades linear device memory for a fixed
 dispatch count. Keep serial schedules as controls and P as default.
+
+### Grid latency experiments (#48)
+
+Keep the verified grid-fused schedule selectable. Isolate the frame
+clock, sphere scheduling and spatial contact selection under separate
+mode names. Reuse the existing stage capture for compact diagnostics
+without adding a second simulation or a timing pass to the acceptance
+benchmark. Uncertain internal stress remains fully active.

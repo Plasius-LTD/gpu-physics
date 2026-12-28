@@ -193,13 +193,29 @@ ${
     ? ` if(i==0u){
   let pair=`
     : ` }
- if(i==0u){
+${rig?.cabin?.dual ? " workgroupBarrier();\n if(i<2u){" : " if(i==0u){"}
   let slot=u32(state[0].v.w)%32u;
-  ledger[64u+slot]=vec2f(select(0.,1.,needed),1.);
+${
+  rig?.cabin?.clock
+    ? `  // The grid uses pose.z=0 throughout. All contact readers finished
+  // before the storage barrier. Publish the completed frame in lane zero.
+  if(i==0u && slot==31u){
+   let end=state[0].v.w+1.;
+   pose[0]=vec4f(end,u.speed*(end*u.dt),0.,end);
+  }
+`
+    : ""
+}  ${rig?.cabin?.dual ? "if(i==0u){" : ""}ledger[64u+slot]=vec2f(select(0.,1.,needed),1.);${rig?.cabin?.dual ? "}" : ""}
   let pair=`
 }collide(a.p,a.v,b);
-  balls[0]=roll(a,primary[0],vec4f(-pair.xyz,pair.w),${legacy ? `depths[0].x);` : `depths[0].x,slot);`}
-  balls[1]=roll(b,secondary[0],pair,${legacy ? `depths[0].y);` : `depths[0].y,slot+32u);`}
+${
+  rig?.cabin?.dual
+    ? `  var old=a;var total=primary[0];var impulse=vec4f(-pair.xyz,pair.w);
+  if(i==1u){old=b;total=secondary[0];impulse=pair;}
+  balls[i]=roll(old,total,impulse,depths[0][i],slot+32u*i);`
+    : `  balls[0]=roll(a,primary[0],vec4f(-pair.xyz,pair.w),${legacy ? `depths[0].x);` : `depths[0].x,slot);`}
+  balls[1]=roll(b,secondary[0],pair,${legacy ? `depths[0].y);` : `depths[0].y,slot+32u);`}`
+}
  }${
    rig?.cabin?.fused
      ? `

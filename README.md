@@ -432,3 +432,10 @@ For a single dispatch grid across independent cabins use
 `mode:"grid-fused"`. Check `batch.replicaMatch` and `stateMatch`.
 Run `diagnoseC5Grid({replicas:4})` separately to test alternating split
 and intact rows against single-cabin results on the same device.
+
+For larger independent batches, use `mode:"grid-fused"` with up to 64
+replicas. Compare `grid-clock`, `grid-dual` and `grid-mask` individually
+before testing their combination `grid-fast`. This experimental name
+does not imply a speed result. `await profileC5Grid({mode:"grid-fused"})`
+returns a compact 25-frame diagnostic with the 240-frame audit and final
+state digest. Use the ordinary benchmark for the latency decision.

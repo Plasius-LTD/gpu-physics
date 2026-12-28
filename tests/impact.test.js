@@ -371,3 +371,23 @@ test("grid readback catches foreign writes in either parity without skipping the
  assert.throws(()=>gridReadback(bytes,[{size:5}],4,3,2,true),/stride/);
  assert.throws(()=>gridReadback(bytes,[{size:8}],4,3,2,true),/layout/);
 });
+
+test("C5 contact bins cover the full physical support including wheels and released children",()=>{
+ const {cells,rig:{cabin:c}}=impactMesh(true,{split:true});
+ assert.equal(c.first+8,cells.length);
+ assert.equal(c.capsules.length,14);
+ // Both expansions include the narrow phase epsilon. Points before
+ // the origin must use floor, and a 64-bin wrap may only add a hit.
+ for(const child of [false,true]){
+  const shapes=child?cells.slice(c.first).map(b=>b.r):[
+    ...cells.slice(c.start,c.start+15).map(b=>b.r),...c.capsules.map(l=>l[2])];
+  const max=Math.max(...cells.filter((_,i)=>child||i<191||i>=c.first).map(b=>b.r));
+  const margin=child ? .4001 : .2091;
+  assert.ok(max+.00001<margin);
+  for(const r of shapes)for(const x of [-8.01,-.125,-.00001,0,7.999,8.125]){
+   const lo=Math.floor((x-margin-r)*8),hi=Math.floor((x+margin+r)*8);
+   const bins=new Set(Array.from({length:Math.min(64,hi-lo+1)},(_,i)=>(lo+i)&63));
+   for(const sign of [-1,1])assert.ok(bins.has(Math.floor((x+sign*(max+r+.00001))*8)&63));
+  }
+ }
+});
