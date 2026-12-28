@@ -8,6 +8,8 @@
 
 ## [Unreleased]
 
+- Reuse per-tick GPU body-contact candidates with a per-projection movement guard and ordered fallback (#48).
+
 - Fuse disjoint C5 constraint workgroups while retaining separate global contact passes and a topology fallback (#48).
 
 - Partition capsule contacts across lanes and gather core positions in parallel while preserving ordered corrections (#48).

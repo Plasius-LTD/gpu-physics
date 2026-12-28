@@ -183,3 +183,62 @@ middle GPU median / p95 were 32.375 / 94.831 ms. This bracket and the
 earlier lower-load 4196d7c run have very different operating conditions.
 Neither establishes the 5 ms goal. Repeat the hardware checks on each
 new build.
+
+### GPU candidate reuse
+
+The first body-contact pass of each fixed tick runs after damage, activation
+of any children, and projection. It records the exact input position and
+radius of every slot and writes a bit set of geometric neighbours for each
+active receiver. Storage follows the immutable link table in the same
+device buffer. Each row needs four anchor words and ceil(n/32) mask words.
+At 338 slots the cache is 20,280 bytes. There is no extra pass, queue wait,
+map, CPU simulation or new binding. Dormant slots cannot activate during
+an iteration. Rebuild before the next tick's contacts even if that tick
+belongs to the same command buffer.
+
+For each axis let the anchor separation be s and the sum of radii be r.
+Both bodies can move by at most 0.04 m from their anchors without invalidation.
+An overlapping pair must therefore have s <= r + 0.08 m. Expand the query
+by that combined amount, the existing relative rounding allowance and
+another 0.0001 m. The monotone clamped grid can add candidates. Filter the
+superset by expanded axis bounds, then use the original exact bounds and
+narrow phase. Radius, group and topology are fixed during these iterations.
+Only geometric membership is cached. Recheck live links and solve current
+contacts in ascending ID order on every pass.
+
+Every later contact workgroup checks the current projected positions against
+the immutable anchors before reading any candidate. A changed radius or an
+axis displacement exceeding 0.04 m marks a slot invalid for that pass.
+An invalid receiver scans every eligible slot. A valid one ORs the invalid
+bits into every corresponding cached word. This covers corrections from
+impulses, constraints, boundaries, supports and limbs on either participant.
+A return inside the margin is safe because current positions are compared
+to the original anchors, never to the previous iteration. No intermediate
+motion is used as a substitute for continuous collision detection.
+
+A quiet attached region with no eligible neighbours has empty contact rows.
+Locally touching rows revisit their candidates. Loose debris and supports
+crossing the allowance take the fallback path. This partitions contact work
+only. Internal stress, activation, damage, core fit, joint limits and capsule
+contacts retain D's full resolution. Frequent invalidations can cost more
+than a fresh grid. Run the paired physical benchmark before selecting this
+path over the D baseline.
+
+#### Reproduce the controlled comparisons
+
+From the package root, bundle the supplementary browser test with the
+existing development toolchain.
+
+```sh
+./node_modules/.bin/esbuild tests/browser/contact-cache.js --bundle --format=iife --global-name=cacheTests --outfile=/tmp/contact-cache.js
+```
+
+Load the bundle into an isolated local WebGPU test page and call
+`await cacheTests.verifyCache()`. The test records candidate visits in
+a spare diagnostic field and compares every body and bond on each tick
+with fresh-grid and exhaustive scans. The exhaustive variant still excludes
+self, same-car and linked pairs by the fixture rules. It bypasses the grid,
+prefix and early box filter. A deliberately unguarded variant must miss a
+contact caused by another collision. All instrumentation is test-only.
+Counts include slots visited before shape and connectivity rejection.
+The full installed public-entry suite is a separate qualification.

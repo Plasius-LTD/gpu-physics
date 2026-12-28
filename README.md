@@ -314,3 +314,11 @@ every frame under 5 ms. Averages per tick divide frame cost by two.
 The default C5 fixture uses a reinforced lower service cover with breakaway
 clips opposite a brittle panel. Both can still fail under load. The intact
 release, brittle fracture and eight-child checks remain mandatory.
+
+The crash solver rebuilds its GPU body-contact candidate list after damage,
+subdivision and the first projection of each tick. Later iterations check
+both bodies' displacement before reusing a candidate. A body outside the
+40 mm allowance gets a full scan and becomes a candidate for all neighbours.
+The margin affects filtering only. It does not allow penetration, put bodies
+to sleep, or change capsule, stress or fracture resolution. These contacts
+remain discrete. See [the design notes](docs/design/scenes.md) for limits.

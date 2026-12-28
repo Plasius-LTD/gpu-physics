@@ -7,7 +7,7 @@ struct Params { n:u32, edges:u32, barrier:u32, stride:u32,dt:f32,gravity:f32,fri
 @group(0) @binding(1) var<storage,read_write> dst:array<Body>;
 @group(0) @binding(2) var<storage,read> edges:array<Edge>;
 @group(0) @binding(3) var<storage,read_write> edgeState:array<vec4f>;
-@group(0) @binding(4) var<storage,read> linked:array<u32>;
+@group(0) @binding(4) var<storage,read_write> linked:array<u32>;
 @group(0) @binding(5) var<uniform> u:Params;
 @group(0) @binding(6) var<storage,read> adjacent:array<u32>;
 @group(0) @binding(7) var<storage,read> restPose:array<vec4f>;
@@ -357,27 +357,77 @@ fn candidates(k:u32,lo:vec3u,hi:vec3u)->u32{
  if(xy==0u){return 0u;}
  return xy&gather(start+64u,lo.z,hi.z);
 }
+// The cache holds geometric candidates only. Never cache contact normals,
+// connectivity, impulses or attachment state. The movement guard reads the
+// current projected positions on every reuse, including after limb contact.
+const SKIN=0.04;
+var<workgroup> moved:array<atomic<u32>,16>;
+fn cacheBase(i:u32)->u32{return u.n*u.n+i*(4u+(u.n+31u)/32u);}
+fn guardMotion(lane:u32){
+ for(var j=lane;j<u.n;j+=64u){
+  let base=cacheBase(j);
+  let a=bitcast<vec3f>(vec3u(linked[base],linked[base+1u],linked[base+2u]));
+  let b=src[j];
+  if(linked[base+3u]!=bitcast<u32>(b.p.w) || !all(abs(b.p.xyz-a)<=vec3f(SKIN))){
+   atomicOr(&moved[j/32u],1u<<(j%32u));
+  }
+ }
+ workgroupBarrier();
+}
 @compute @workgroup_size(64) fn contact(@builtin(global_invocation_id) gid:vec3u,@builtin(local_invocation_index) lane:u32){
  buildBounds(lane);
- let i=gid.x;if(i>=u.n){return;}var b=src[i];if(b.tags.x==0u){dst[i]=b;return;}var dp=vec3f(0);var count=0.0;var contactHit=false;var objectHit=false;
+ solveContacts(gid.x,false,false);
+}
+@compute @workgroup_size(64) fn seedContacts(@builtin(global_invocation_id) gid:vec3u,@builtin(local_invocation_index) lane:u32){
+ buildBounds(lane);
+ solveContacts(gid.x,true,false);
+}
+@compute @workgroup_size(64) fn reuseContacts(@builtin(global_invocation_id) gid:vec3u,@builtin(local_invocation_index) lane:u32){
+ guardMotion(lane);
+ solveContacts(gid.x,false,true);
+}
+fn solveContacts(i:u32,seed:bool,reuse:bool){
+ if(i>=u.n){return;}
+ let base=cacheBase(i);
+ var b=src[i];
+ if(seed){
+  let p=bitcast<vec4u>(b.p);
+  linked[base]=p.x;linked[base+1u]=p.y;linked[base+2u]=p.z;linked[base+3u]=p.w;
+ }
+ if(b.tags.x==0u){dst[i]=b;return;}
+ var invalid=false;
+ if(reuse){invalid=(atomicLoad(&moved[i/32u])&(1u<<(i%32u)))!=0u;}
+ var dp=vec3f(0);var count=0.0;var contactHit=false;var objectHit=false;
 
  // Car cells never collide with each other. All other groups, including
  // newly activated children, retain their original visit order.
  let first=select(0u,adjacent[u.n*u.stride],b.tags.x==1u);
  // Expand outward to cover f32 rounding of the narrow-phase faces.
  let reach=vec3f(b.p.w)+(abs(b.p.xyz)+vec3f(1.0))*0.000004;
- let lo=cells(b.p.xyz-reach);let hi=cells(b.p.xyz+reach);
+ // Two bodies can each approach by SKIN on any axis. Include an
+ // extra outward margin for f32 subtraction at the interval boundaries.
+ let extent=reach+vec3f(select(0.0,2.0*SKIN+.0001,seed));
+ let lo=cells(b.p.xyz-extent);let hi=cells(b.p.xyz+extent);
  for(var k=first/32u;k<(u.n+31u)/32u;k++){
-  var mask=candidates(k,lo,hi);
+  let slot=base+4u+k;
+  var mask=0u;var keep=0u;
+  if(reuse){
+   // A displaced receiver scans every slot. Other receivers merge all
+   // displaced neighbours with their original list in ascending ID order.
+   mask=select(linked[slot]|atomicLoad(&moved[k]),0xffffffffu,invalid);
+  }else{mask=candidates(k,lo,hi);}
   while(mask!=0u){
    let j=k*32u+firstTrailingBit(mask);mask&=mask-1u;
+  if(j>=u.n){break;}
   if(i==j){continue;}
   let group=src[j].tags.x;
   if(group==0u||(b.tags.x==1u&&group==1u)){continue;}
   // A mask includes neighbours in a shared spatial cell. Reject false
   // positives before loading the full state and checking connectivity.
   let pos=src[j].p;
-  if(any(abs(pos.xyz-b.p.xyz)>reach+vec3f(pos.w))){continue;}
+  let sep=abs(pos.xyz-b.p.xyz);
+  if(seed && all(sep<=extent+vec3f(pos.w))){keep|=1u<<(j%32u);}
+  if(any(sep>reach+vec3f(pos.w))){continue;}
   let o=src[j];
   let link=linked[i*u.n+j];if(link==0xffffffffu){continue;}if(link>0u&&edgeState[link-1u].y>0.0){continue;}
   let c=shapeContact(b,o,i,j);if(c.w<=0.0){continue;}
@@ -388,6 +438,7 @@ fn candidates(k:u32,lo:vec3u,hi:vec3u)->u32{
    if(b.tags.x==3u&&o.tags.x==4u){objectHit=true;}
   }
  }
+ if(seed){linked[slot]=keep;}
  }
  if(contactHit&&(b.tags.y&4u)==0u){b.tags.y|=4u;b.hits.z+=1u;}
  if(objectHit&&(b.tags.y&8u)==0u&&!mounted(i)){b.tags.y|=8u;b.hits.w+=1u;}
@@ -566,7 +617,7 @@ export async function connect(timestamps = false) {
         ["storage", 1],
         ["read-only-storage", 2],
         ["storage", 3],
-        ["read-only-storage", 4],
+        ["storage", 4],
         ["uniform", 5],
         ["read-only-storage", 6],
         ["read-only-storage", 7],
@@ -586,6 +637,8 @@ export async function connect(timestamps = false) {
       "projectRig",
       "projectRigCore",
       "contact",
+      "seedContacts",
+      "reuseContacts",
       "limbContact",
       "finish",
     ])
@@ -646,7 +699,8 @@ export class GPUCrash {
     this.b = [buf(this.bytes, RW), buf(this.bytes, RW)];
     this.edge = buf(Math.max(32, this.ne * 32), RW);
     this.es = buf(this.edgeBytes, RW);
-    this.link = buf(this.n * this.n * 4, RW);
+    // Static link table followed by an anchor and 32-bit words per receiver.
+    this.link = buf(this.n * (this.n + 4 + Math.ceil(this.n / 32)) * 4, RW);
     const lists = Array.from({ length: this.n }, () => []);
     scene.bonds.forEach((e, i) => {
       lists[e.a].push(i);
@@ -831,6 +885,7 @@ export class GPUCrash {
       friction = 0.998,
       skipConstraints = false,
       skipContacts = false,
+      reuseContacts = true,
       skipCore = false,
       skipLimbs = false,
       skipRig = false,
@@ -892,7 +947,8 @@ export class GPUCrash {
               }
             }
             if (!skipContacts) {
-              dispatch("contact");
+              // Damage and subdivision precede the first projection each tick.
+              dispatch(!reuseContacts ? "contact" : k === 0 ? "seedContacts" : "reuseContacts");
               if (this.capsuleCount && !skipLimbs) dispatch("limbContact");
             }
           }

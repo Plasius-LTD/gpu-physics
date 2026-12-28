@@ -284,7 +284,7 @@ for (const id of ["closed", "crash"]) {
               const i = tick * perTick + 3 + k * 3;
               const [projection, body, limb] = bindings.slice(i, i + 3);
               assert.equal(projection[0], k % 2 ? "projectRig" : "projectRigCore");
-              assert.equal(body[0], "contact");
+              assert.equal(body[0], k === 0 ? "seedContacts" : "reuseContacts");
               assert.equal(limb[0], "limbContact");
               assert.equal(projection[1][1].resource.buffer, body[1][0].resource.buffer);
               assert.equal(body[1][1].resource.buffer, limb[1][0].resource.buffer);
@@ -337,6 +337,28 @@ test("A joint referencing a chassis body keeps the separate projection passes", 
     await solver.run(1);
     assert.equal(conn.dispatchCount(), 84);
     assert.equal(conn.calls.groups.filter(([name]) => name === "projectDummy").length, 16);
+  } finally {
+    solver.destroy();
+  }
+});
+
+test("Each tick rebuilds contacts after fracture and before reuse, even across captures", async (t) => {
+  const conn = noOpDevice(t, true);
+  const solver = new GPUCrash(await connect(), makeScene());
+  try {
+    await solver.run(2);
+    await solver.run(1, { skipConstraints: true });
+    await solver.run(1, { reuseContacts: false });
+    const stages = conn.calls.groups.map(([name]) => name);
+    assert.equal(stages.filter((name) => name === "seedContacts").length, 3);
+    assert.equal(stages.filter((name) => name === "reuseContacts").length, 45);
+    assert.equal(stages.filter((name) => name === "contact").length, 16);
+    for (const [i, stage] of stages.entries()) {
+      if (stage === "subdivide") {
+        assert.ok(["projectRigCore", "seedContacts"].includes(stages[i + 1]));
+      }
+      if (stage === "reuseContacts") assert.equal(stages[i + 1], "limbContact");
+    }
   } finally {
     solver.destroy();
   }
