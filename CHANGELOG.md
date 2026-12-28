@@ -8,6 +8,8 @@
 
 ## [Unreleased]
 
+- Restore the verified cabin baseline, isolate experimental scheduling and report the first GPU state difference (#48).
+
 - Add cabin capture, stage diagnostics, conservative flight and force-gather selection, and bounded response for wall-supported children (#48).
 
 - Add opt-in C5 coupled cabin, limb and child contact benchmark with a no-split control (#48).

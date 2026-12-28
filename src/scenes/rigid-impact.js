@@ -65,7 +65,7 @@ struct Ball {
  externalJ:vec4f,events:vec4f,angularJ:vec4f,travel:vec4f,
 }
 @group(0) @binding(9) var<storage,read_write> balls:array<Ball>;
-@group(0) @binding(10) var<storage,read_write> kick:array<vec4f>;
+${rig?.cabin?.fused ? "var<workgroup> kick:array<vec4f,242>;" : "@group(0) @binding(10) var<storage,read_write> kick:array<vec4f>;"}
 var<workgroup> primary:array<vec4f,256>;
 var<workgroup> secondary:array<vec4f,256>;
 var<workgroup> depths:array<vec2f,256>;
@@ -148,7 +148,7 @@ fn roll(old:Ball,total:vec4f,pair:vec4f,${
 ${rig ? neckShader(rig) : ""}${rig?.cabin ? contactShader(rig.cabin) : ""}// One frozen read per endpoint, then reduce only the impulses on each sphere.
 // A single 256-lane group owns the complete independent shell.
 @compute @workgroup_size(256) fn exchange(@builtin(local_invocation_index) i:u32){
-${rig?.cabin ? releaseShader : ""} let a=balls[0];let b=balls[1];
+${rig?.cabin ? releaseShader(rig.cabin) : ""} let a=balls[0];let b=balls[1];
  var ca=vec4f(0);var cb=vec4f(0);
 ${rig?.cabin ? " if(i<u.cells){kick[i]=vec4f(0);}" : ""} if(i<u.cells${rig?.cabin ? "&&live(i)" : ""}){
   let shift=u.speed*((pose[0].z+state[i].v.w)*u.dt);
@@ -196,6 +196,15 @@ ${
 }collide(a.p,a.v,b);
   balls[0]=roll(a,primary[0],vec4f(-pair.xyz,pair.w),${legacy ? `depths[0].x);` : `depths[0].x,slot);`}
   balls[1]=roll(b,secondary[0],pair,${legacy ? `depths[0].y);` : `depths[0].y,slot+32u);`}
+ }${
+   rig?.cabin?.fused
+     ? `
+ // All contacts read a frozen shell. Every kick and ball update must
+ // be visible before any lane can move its own cell.
+ storageBarrier();
+ workgroupBarrier();
+ advance(vec3u(i,0u,0u));`
+     : ""
  }
 }
 `;

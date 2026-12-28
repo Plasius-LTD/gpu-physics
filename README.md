@@ -398,8 +398,14 @@ This is an experimental mechanical test, with no injury calibration.
 
 `captureC5Cabin()` records the rest pose and 240 mapped display frames.
 Serve [cabin.html](tests/browser/cabin.html) beside a browser bundle of
-the installed scenes entry exported as `window.api`. Choose Record,
+the installed scenes entry exported as `window.api`. Choose Record P,
 then open its JSON in [replay.html](tests/browser/replay.html). Use
-Record with stage timings for a separate, instrumented run. Use Prior
-child response to repeat the original wall-contact law. See the design
+Record with stage timings for a separate, instrumented run. Use Wall
+response only to isolate the experimental child impulse on P. See the design
 before interpreting the remaining overlap or timing a run.
+
+The default coupled benchmark and recording use P. Q failed on Apple
+Metal. Use `diagnoseC5Cabin({split:false,left:"q-ground",right:"q",rightReference:false})`
+to compare identical Q shaders with only the initial scheduling changed.
+Inspect `runs[].passed`, `runs[].error`, `compared` and `first` before
+using a recording. See the [experiment table](docs/design/scenes.md#r--baseline-and-isolation).

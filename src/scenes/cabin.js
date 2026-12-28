@@ -54,7 +54,7 @@ fn live(i:u32)->bool{
 `;
 }
 
-export const releaseShader = `
+export const releaseShader = ({ sparse }) => `
  if(i==0u && state[parentId].d.w==0. && breaking()){
    let d=state[parentId].d.xyz;let v=state[parentId].v;
    state[parentId].d.w= -(pose[0].z+v.w+1.);
@@ -67,15 +67,35 @@ export const releaseShader = `
    }
  }
  storageBarrier();
- if(u.full==0u && i<111u){markBins(i/3u,i%3u);}
- workgroupBarrier();
+${
+  sparse
+    ? ` if(u.full==0u && i<111u){markBins(i/3u,i%3u);}
+`
+    : ` if(i==0u){
+   var lo=vec3f(1e20);var hi= -lo;
+   for(var j=person;j<person+15u;j++){
+    let c=centre(j);let r=vec3f(radius(j)+.0001);
+    lo=min(lo,c-r);hi=max(hi,c+r);
+   }
+   nearMin=lo;nearMax=hi;
+ }
+`
+} workgroupBarrier();
 `;
 
-export function contactShader({ start, first, capsules, unconstrained }) {
+export function contactShader({
+  start,
+  first,
+  capsules,
+  unconstrained,
+  sparse,
+}) {
   return `
 const person=${start}u;
 const links=array<vec3f,14>(${capsules.map(([a, b, r]) => "vec3f(" + a + ".," + b + ".," + r + ")").join(",")});
-// Three axes, two bitsets per bin. Wrapped bins add only false positives.
+${
+  sparse
+    ? `// Three axes, two bitsets per bin. Wrapped bins add only false positives.
 var<workgroup> bins:array<atomic<u32>,384>;
 fn cellBin(x:f32)->i32{return i32(floor(x*8.));}
 fn markBins(shape:u32,axis:u32){
@@ -96,7 +116,11 @@ fn mask(p:vec3f,base:u32)->u32{
  let v=vec3u(vec3i(floor(p*8.)))&vec3u(63u);
  return atomicLoad(&bins[base+v.x])&atomicLoad(&bins[base+64u+v.y])&atomicLoad(&bins[base+128u+v.z]);
 }
-var<workgroup> reaction:array<atomic<i32>,69>;
+`
+    : `var<workgroup> nearMin:vec3f;
+var<workgroup> nearMax:vec3f;
+`
+}var<workgroup> reaction:array<atomic<i32>,69>;
 var<workgroup> counts:array<atomic<u32>,7>;
 fn centre(i:u32)->vec3f{return nodes[u.cells+i].xyz+state[i].d.xyz;}
 fn radius(i:u32)->f32{return nodes[u.cells+i].w;}
@@ -124,7 +148,11 @@ fn pointContact(i:u32,a:u32,b:u32,r:f32,kind:u32)->vec3f{
  atomicMax(&counts[3u+kind],bitcast<u32>(depth));
  let v=mix(state[a].v.xyz,state[b].v.xyz,t)-state[i].v.xyz;
  let inv=1./nodes[i].y+(1.-t)*(1.-t)/nodes[a].y+t*t/nodes[b].y;
- var j=.7*max(0.,select(.18,.35,kind==2u)*depth/u.dt-dot(v,n))/inv;
+${
+  unconstrained && !sparse
+    ? ` let j=.7*max(0.,select(.18,.35,kind==2u)*depth/u.dt-dot(v,n))/inv;
+`
+    : ` var j=.7*max(0.,select(.18,.35,kind==2u)*depth/u.dt-dot(v,n))/inv;
  if(${!unconstrained}&&kind==2u&&i<firstChild){
   // A child against the platen cannot absorb another forward impulse.
   // Eliminate only the constrained directions of its inverse mass.
@@ -135,7 +163,8 @@ fn pointContact(i:u32,a:u32,b:u32,r:f32,kind:u32)->vec3f{
   let effective=1./nodes[i].y+dot(free,free)/nodes[a].y;
   if(wall||ground){j=.7*max(0.,min(3.,.25*depth/u.dt)-dot(v,n))/max(effective,.35*inv);}
  }
- if(j<=0.){return vec3f(0);}
+`
+} if(j<=0.){return vec3f(0);}
  atomicAdd(&counts[kind],1u);
  let f=n*j;
  send(a,f*(1.-t));if(a!=b){send(b,f*t);}
@@ -143,7 +172,9 @@ fn pointContact(i:u32,a:u32,b:u32,r:f32,kind:u32)->vec3f{
 }
 fn localContacts(i:u32)->vec3f{
  var sum=vec3f(0);
- let p=centre(i);
+${
+  sparse
+    ? ` let p=centre(i);
  if(i<191u||i>=firstChild){
   var m=select(mask(p,0u),0x1fffffffu,u.full!=0u);
   if(m!=0u){atomicAdd(&counts[6],1u);}
@@ -159,7 +190,19 @@ fn localContacts(i:u32)->vec3f{
    if(j>i){sum+=pointContact(i,j,j,radius(j),2u);}
   }
  }
- return sum;
+`
+    : ` // Every capsule radius is bounded by each endpoint radius.
+ let p=centre(i);let extent=vec3f(radius(i));
+ if((i<191u || i>=firstChild)&&(u.full!=0u||(all(p+extent>=nearMin)&&all(p-extent<=nearMax)))){
+  atomicAdd(&counts[6],1u);
+  for(var j=person;j<person+15u;j++){sum+=pointContact(i,j,j,radius(j),0u);}
+  for(var j=0u;j<14u;j++){let l=links[j];sum+=pointContact(i,u32(l.x),u32(l.y),l.z,1u);}
+ }
+ if(state[parentId].d.w<0. && (i<person||i>=person+15u)){
+  for(var j=max(firstChild,i+1u);j<u.cells;j++){sum+=pointContact(i,j,j,radius(j),2u);}
+ }
+`
+} return sum;
 }
 `;
 }

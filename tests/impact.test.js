@@ -307,3 +307,13 @@ test("recorded world transforms preserve topology, clocks and independent stage 
  assert.equal(rec.stages.length,25);
  assert.deepEqual(rec.stages[0].work.exchange,{dispatches:2,groups:2,gpuMs:null});
 });
+
+test("cabin diagnostics name the first exact physical difference, including signed zero",async()=>{
+ const {firstCabinDelta}=await import("../src/scenes/cabin-replay.js");
+ const a=new Float32Array(50),b=a.slice();
+ assert.equal(firstCabinDelta(a,b,1,1),null);
+ b[34]=-0;
+ assert.deepEqual(firstCabinDelta(a,b,1,1),{region:"bond",index:0,field:2,left:0,right:-0,leftBits:0,rightBits:2147483648});
+ b[4]=.5;
+ assert.equal(firstCabinDelta(a,b,1,1).region,"cell");
+});

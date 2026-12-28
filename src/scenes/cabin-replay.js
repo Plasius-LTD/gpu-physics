@@ -11,6 +11,7 @@ export async function recordCabin(
   reference,
   profile,
   hash,
+  observe,
 ) {
   const {
     cells,
@@ -83,6 +84,7 @@ export async function recordCabin(
         work = {};
       const probe = {
         record,
+        observe,
         pass: {},
         resident: false,
         final: frame === 240,
@@ -149,6 +151,7 @@ export async function recordCabin(
       software,
       reference,
       unconstrained: c.unconstrained,
+      mode: c.mode,
       split: c.split,
       hz: 60,
       wall: mesh.wall,
@@ -164,4 +167,35 @@ export async function recordCabin(
     buffer?.destroy();
     read?.destroy();
   }
+}
+
+// Compare raw bits, including signed zero, after removing work counters only.
+export function firstCabinDelta(a, b, n, e) {
+  if (a.length !== b.length) throw Error("Different topology");
+  const x = new Uint32Array(a.buffer, a.byteOffset, a.length),
+    y = new Uint32Array(b.buffer, b.byteOffset, b.length);
+  let offset = 0;
+  for (const [region, count, size] of [
+    ["cell", n, 32],
+    ["bond", e, 8],
+    ["carrier", 1, 4],
+    ["sphere", 2, 32],
+    ["journal", 124, 2],
+  ]) {
+    for (let j = 0; j < count * size; j++) {
+      const i = j + offset;
+      if (x[i] !== y[i])
+        return {
+          region,
+          index: Math.floor(j / size),
+          field: j % size,
+          left: a[i],
+          right: b[i],
+          leftBits: x[i],
+          rightBits: y[i],
+        };
+    }
+    offset += count * size;
+  }
+  return null;
 }

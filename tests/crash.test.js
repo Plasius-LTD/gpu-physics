@@ -471,7 +471,7 @@ test("coupled controls reject no-op dispatch before any measured frame",async t=
  device.queue.onSubmittedWorkDone=async()=>{};
  device.createComputePipelineAsync=async({compute})=>({name:compute.entryPoint,getBindGroupLayout(){}});
  await assert.rejects(benchmarkC5Cabin(),/clock/);
- assert.equal(calls.groups.length,3+7*97);
+ assert.equal(calls.groups.length,970);
  assert.ok(buffers.length&&buffers.every(b=>b.destroyed));
 });
 
@@ -508,4 +508,27 @@ test("cabin profile resolves timestamp pairs and frees independent query resourc
  const rec=await recordCabin({device,details:{isFallbackAdapter:false}},mesh,run,false,true,()=> "digest");
  assert.equal(rec.stages[0].work.advance.gpuMs,0);
  assert.ok(disposed&&buffers.every(b=>b.destroyed));
+});
+
+test("cabin isolation preserves the P and Q shaders and never qualifies suppressed work",async t=>{
+ const {benchmarkC5Cabin,diagnoseC5Cabin}=await import("../src/scenes.js");
+ const {device,calls}=noOpDevice(t);
+ device.queue.onSubmittedWorkDone=async()=>{};
+ device.createComputePipelineAsync=async({compute})=>({name:compute.entryPoint,getBindGroupLayout(){}});
+ const create=device.createShaderModule;
+ const {createHash}=await import("node:crypto");
+ let digest;
+ device.createShaderModule=d=>{digest=createHash("sha256").update(d.code).digest("hex");return create(d)};
+ for(const [mode,hash,n] of [
+  ["baseline","5ab1e9e612cd8f422fa24ec96950b41603f79035895da504855d8a999f01d7a2",970],
+  ["q","a74cbea5666022493e1945fdbfe9a0ac3c1121c42d636145269bcc023c1a7a59",682],
+  ["fused","3e0b12a7f0b24c426a8e8208b749ef9fdfddd9c34143da2bac19fcd65a91399d",650]]){
+  calls.groups.length=0;
+  await assert.rejects(benchmarkC5Cabin({mode}),/clock/);
+  assert.equal(digest,hash);assert.equal(calls.groups.length,n);
+ }
+ const report=await diagnoseC5Cabin({left:"prune",right:"flight"});
+ assert.equal(report.exact,false);assert.equal(report.compared,1);
+ assert.ok(report.runs.every(r=>!r.passed&&/clock/.test(r.error)));
+ await assert.rejects(benchmarkC5Cabin({mode:"fake"}),/Invalid cabin/);
 });

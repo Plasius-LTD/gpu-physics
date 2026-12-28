@@ -617,7 +617,7 @@ This is a discrete approximation. A stronger response ejected debris
 and violated the isolated secondary-body control. The existing 40 mm
 failure threshold is unchanged. Report depth relative to radius as well
 as millimetres. A passing threshold can still hide substantial compression.
-Use `captureC5Cabin({unconstrained:true})` to restore P's free-child
+Use `captureC5Cabin({mode:"flight"})` to restore P's free-child
 impulse rule with the rest of Q unchanged. Compare peak depths, impulse
 transfer, confinement, energy, momentum, release time and mass. Separately
 disable subdivision with `split:false`.
@@ -657,3 +657,50 @@ and include pass effects. Software, unknown fallback status and missing
 timestamp-query yield null times. Compare the uninstrumented mapped
 capture with the profiled capture before interpreting it. Only normal
 resident real-device benchmarks qualify the two-tick p95 target.
+
+### R · Baseline and isolation
+
+Q failed physical transfer and no-split equality on Apple Metal. A
+tick-2 energy difference precedes subdivision. Both split runs registered
+six direct secondary impulses. Keep the neck bounds, transfer requirement
+and physical state comparison unchanged. Use P for capture and timing
+before considering any replacement. The following modes are reproduced
+on the installed scenes entry. The host only selects a mode.
+
+| Mode | Contact and gather | Initial motion | Child impulse | Dispatches per supported frame |
+| --- | --- | --- | --- | --- |
+| baseline (default) | P | P | P | 97 |
+| wall | P | P | Q | 97 |
+| prune | Q | P | P | 97 |
+| flight | Q | Q | P | 97 |
+| q-ground | Q | P | Q | 97 |
+| q | Q | Q | Q | 97 |
+| fused | P | P | P | 65 |
+
+For all modes the exhaustive path uses P initial scheduling. Compare
+q-ground against q with both references false to isolate flight while
+holding generated shader source constant. Repeat with prune and flight
+to remove the new child law. Compare baseline and wall to isolate the
+law on P. Compare each against its own exhaustive run. The retained
+capture option unconstrained defaults to true and maps false to wall
+when mode is omitted. An explicit mode determines all settings.
+
+Call `diagnoseC5Cabin({left:"baseline",right:"fused",rightReference:false})`
+for an independent schedule comparison. It maps both runs sequentially,
+observes state before each frame audit and reports the first differing
+word in normalized readback order, including raw float bits. The frame
+is the earliest differing sampled two-tick interval, not the exact
+substep or necessarily the cause. The first direct secondary impulse is
+reported by frame. Aborted audits remain failed and comparison stops at
+the shorter run. Require 240 compared frames, both passes and matching
+normalized physical digests for exact agreement. Collect timings
+separately. Never time the diagnostic as a resident run.
+
+The optional fused schedule leaves canonical bonds on 17 independent
+workgroups. A single group already owns all 242 cabin slots during
+exchange. It retains the contact kicks in workgroup memory and fences
+all frozen reads and reductions before advancing one cell per lane.
+No other group can observe partial writes in this fixture. This removes
+32 dependent dispatches per displayed frame but also moves four advance
+groups onto one group. Test elapsed time separately on the target adapter.
+This schedule is specific to this bounded topology and remains experimental.

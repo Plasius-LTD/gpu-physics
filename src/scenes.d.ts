@@ -431,18 +431,21 @@ export interface C5CabinFrame extends C5RigidFrame {
   birthError:number;
 }
 export interface C5CabinBenchmark extends Omit<C5RigidBenchmark,"work"|"trace"> {
+  mode:CabinMode;
   split:boolean;
   work:C5CabinFrame;
   trace:C5CabinFrame[];
 }
 /** Coupled four-wheel C5 with passenger capsules and one eligible panel voxel. */
 export function benchmarkC5Cabin(options?:{
+  mode?:CabinMode;
   split?:boolean;
   reference?:boolean;
   onProgress?:(progress:BenchmarkProgress)=>void;
 }): Promise<C5CabinBenchmark>;
 
 export interface CabinRecording {
+ mode:CabinMode;
  adapter:AdapterDetails;
  software:boolean;
  reference:boolean;
@@ -457,5 +460,16 @@ export interface CabinRecording {
  stages:{frame:number;contacts:number;candidateVisits:number;projections:number;childHits:number;capsuleHits:number;work:Record<string,{dispatches:number;groups:number;gpuMs:number|null}>}[];
  stateSha256:string;
 }
-/** Independent 60 Hz capture. unconstrained restores the prior child impulse for comparison. */
-export function captureC5Cabin(options?:{split?:boolean;reference?:boolean;profile?:boolean;unconstrained?:boolean}):Promise<CabinRecording>;
+/** Independent 60 Hz capture. baseline restores P. Pass mode wall to isolate the Q child impulse. */
+export function captureC5Cabin(options?:{split?:boolean;reference?:boolean;profile?:boolean;unconstrained?:boolean;mode?:CabinMode}):Promise<CabinRecording>;
+
+export type CabinMode="baseline"|"wall"|"prune"|"flight"|"q-ground"|"q"|"fused";
+export interface CabinComparison {
+ split:boolean;
+ compared:number;
+ exact:boolean;
+ first:null|{frame:number;tick:number;region:string;index:number;field:number;left:number;right:number;leftBits:number;rightBits:number};
+ runs:Array<{mode:CabinMode;reference:boolean;observed:number;passed:boolean;error?:string;stateSha256?:string;adapter?:AdapterDetails;final?:C5CabinFrame;firstDirect:null|{frame:number;tick:number;hits:number}}>;
+}
+/** A failed audit is returned as passed:false and always prevents exact qualification. */
+export function diagnoseC5Cabin(options?:{split?:boolean;left?:CabinMode;right?:CabinMode;leftReference?:boolean;rightReference?:boolean}):Promise<CabinComparison>;

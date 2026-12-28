@@ -112,3 +112,10 @@ as evidence of low local stress. Exhaustive mode remains the comparison.
 The bounded wall response has its own prior-law control. Replay and
 per-stage diagnostics use separate mapped runs to avoid instrumenting
 resident acceptance. The host draws recorded transforms only.
+
+R returns the cabin default to P after Q failed on physical hardware.
+Reproduce both exact shader sources in tests. Keep the initial carrier
+and wall response independent. Collect first differences before the
+unchanged audits and disallow acceptance of any partial run. Evaluate
+fusion only as an independent schedule on P with a workgroup fence
+before motion. Keep canonical bond evaluation parallel across groups.
