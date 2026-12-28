@@ -79,3 +79,16 @@ endpoints and reduces cell impulses before updating loose transforms. This
 adds a dispatch per active substep and bounds the experiment to one shell
 of at most 256 cells. It avoids cross-workgroup float atomics and leaves
 the M and D pipelines unchanged. See the moving-contact fixture in the design.
+
+O makes angular momentum authoritative and preserves raw ground impulses
+for independent mapped verification. A fixed 768-byte journal covers two
+bodies for one displayed frame plus exchange counters. The miss filter is
+valid only for the initial translating equilibrium. After wake no contact
+candidate survives across position changes. The N diagnostic isolates
+the original hardware failure from the updated physics path.
+
+With articulated mode enabled, the seat rig shares the canonical graph
+and the three angular gradients use the existing exchange phase. This
+avoids a serial passenger pass and lets the supports feel the load.
+The optional fixture measures compliant motion only. It does not replace
+the full crash reference or its contact and fracture checks.

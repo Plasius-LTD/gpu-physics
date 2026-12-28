@@ -374,15 +374,31 @@ export function benchmarkC5Impact(options?: {
 }): Promise<C5ImpactBenchmark>;
 
 export type C5RigidSample = C5ImpactSample & Record<
-  `${"primary"|"secondary"}${"X"|"Y"|"Z"|"SpeedPeak"|"FloorImpulses"|"ShellHits"|"PairHits"|"Depth"|"SpinPeak"|"AngleTravel"}`, number>;
+  `${"primary"|"secondary"}${"X"|"Y"|"Z"|"SpeedPeak"|"FloorImpulses"|"ShellHits"|"PairHits"|"Depth"|"SpinPeak"|"AngleTravel"|"TorqueError"}`, number>;
 export interface C5RigidBenchmark extends Omit<C5ImpactBenchmark,"work"|"trace"> {
   miss: boolean;
-  work: C5RigidSample;
-  trace: C5RigidSample[];
+  articulated: boolean;
+  work: C5RigidFrame;
+  trace: C5RigidFrame[];
 }
 /** Two loose rolling masses and one deformable shell. Set miss to move both out of reach. */
 export function benchmarkC5RigidImpact(options?: {
   miss?: boolean;
+  /** Attach six braced C5 torso nodes and a compliant head. */
+  articulated?: boolean;
   reference?: boolean;
   onProgress?: (progress: BenchmarkProgress) => void;
 }): Promise<C5RigidBenchmark>;
+
+export interface C5RigidFrame extends C5RigidSample {
+  neckDegrees?: number;
+  torsoStrain?: number;
+  headVelocityX?: number;
+  frameExchanges: number;
+  frameReductions: number;
+}
+/** Diagnostic replay of the N shader. Throws on the first sampled imbalance. */
+export function diagnoseC5GroundTorque(options?:{reference?:boolean}): Promise<{
+  reference:boolean;
+  trace:C5RigidSample[];
+}>;

@@ -8,6 +8,10 @@
 
 ## [Unreleased]
 
+- Couple a separate six-point torso and compliant neck fixture to the loaded seat through reciprocal braces (#48).
+
+- Derive rolling spin from angular momentum, audit against ground impulses, prune empty reductions and retain the N diagnostic (#48).
+
 - Add an opt-in C5 glancing collision benchmark with two moving rigid spheres, angular motion and a miss control (#48).
 
 - Give each C5 shell bond one GPU owner and dispatch only swept or previously activated shells in the selective structural benchmark (#48).

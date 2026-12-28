@@ -7,14 +7,44 @@ import { runBenchmark } from "./benchmark.js";
 const stride = 32,
   subdivisions = 16,
   speed = 10;
-export function impactMesh() {
+export function impactMesh(articulated = false) {
   const s = makeScene(speed);
+  const occupant = new Set(articulated ? [...s.torsoIds, s.nodes.head] : []);
+  if (articulated) {
+    const tie = (a, b, k) => s.bonds.push({ a, b, k, kind: 0, limit: 0 });
+    // Six reciprocal braces. Use the nearest support of the specified material.
+    for (const name of [
+      "pelvis",
+      "hipL",
+      "hipR",
+      "chest",
+      "shoulderL",
+      "shoulderR",
+    ]) {
+      const id = s.nodes[name],
+        point = s.particles[id].p;
+      const material = /hip|pelvis/.test(name) ? "seat" : "seatback";
+      const distance = (b) => Math.hypot(...b.p.map((x, j) => x - point[j]));
+      const anchor = s.particles
+        .filter((b) => b.material === material)
+        .sort((a, b) => distance(a) - distance(b))[0];
+      tie(id, s.particles.indexOf(anchor), 1);
+    }
+    for (const link of s.bonds)
+      if (occupant.has(link.a) && occupant.has(link.b)) link.k = 5;
+    for (const side of ["shoulderL", "shoulderR"])
+      tie(s.nodes.head, s.nodes[side], 2);
+    tie(s.nodes.head, s.nodes.pelvis, 3);
+    for (const link of s.bonds)
+      if (occupant.has(link.a) || occupant.has(link.b)) link.kind = 4;
+  }
   const cells = [],
     tiles = [],
     groups = new Map(),
     ids = new Map();
   for (const [id, b] of s.particles.entries()) {
-    if (!b.shape || (b.group !== 1 && b.group !== 3)) continue;
+    if (!occupant.has(id) && (!b.shape || (b.group !== 1 && b.group !== 3)))
+      continue;
     // Spatial 0.8 m tiles. Keep a detachable panel in its own group.
     const key =
       b.group === 3
@@ -74,6 +104,15 @@ export function impactMesh() {
     nodes,
     bonds,
     wall: BARRIER.lo[0],
+    rig: articulated
+      ? {
+          rest: Math.acos(s.angles.find((a) => a.name === "neck").restCos),
+          torso: s.torsoIds.map((i) => ids.get(i)),
+          head: ids.get(s.nodes.head),
+          chest: ids.get(s.nodes.chest),
+          pelvis: ids.get(s.nodes.pelvis),
+        }
+      : undefined,
   };
 }
 
@@ -83,7 +122,7 @@ import {
   floorShader,
   auditRigid,
 } from "./rigid-impact.js";
-const shader = (rigid) => /* wgsl */ `
+const shader = (rigid, legacy, articulated) => /* wgsl */ `
 struct State {
  d:vec4f, v:vec4f, stats:vec4f,
  // Audit witnesses only. These are never used to calculate forces.
@@ -157,7 +196,7 @@ var<workgroup> activeCount:atomic<u32>;
    }
    if(h>=0.0){
     let stiffness=select(select(90000.0,45000.0,kind==2u),9000.0,kind==1u)*link.data.y;
-    force=axis*(stiffness*(len-natural)+45.0*rate);
+    force=axis*(stiffness*(len-natural)+${articulated ? "select(45.0,240.0,kind==4u)" : "45.0"}*rate);
    }
   }
  }
@@ -193,15 +232,24 @@ ${rigid ? floorShader : ""} let overlap=cell.x+shift+offset.x-u.wall;
  state[id].d=vec4f(offset,0);
  state[id].v=vec4f(vel,count);
 }
-${rigid ? rigidShader : ""}`;
+${rigid ? rigidShader(legacy, articulated) : ""}`;
 
 export function impactWords(mesh, copies) {
   return (
     copies * (mesh.cells.length * stride + mesh.edges * 8 + 4) +
-    (mesh.balls?.length ?? 0)
+    (mesh.balls?.length ?? 0) +
+    (mesh.journal ? 192 : 0)
   );
 }
-export function auditImpact(data, mesh, ticks, copies, loaded, reference) {
+export function auditImpact(
+  data,
+  mesh,
+  ticks,
+  copies,
+  loaded,
+  reference,
+  ledger,
+) {
   const { cells, tiles, links, wall } = mesh;
   if (data.length !== impactWords(mesh, copies) || !data.every(Number.isFinite))
     throw Error("Invalid impact state");
@@ -312,9 +360,27 @@ export function auditImpact(data, mesh, ticks, copies, loaded, reference) {
         witness,
         mesh.miss,
         ticks,
+        ledger,
       );
       energy += result.energy;
       fields = result.fields;
+      if (mesh.journal) {
+        const counters = data.subarray(poseBase + 4 + 192);
+        let reductions = 0,
+          exchanges = 0;
+        for (let j = 0; j < 64; j += 2) {
+          reductions += counters[j];
+          exchanges += counters[j + 1];
+        }
+        if (
+          exchanges !== Math.min(n, 32) ||
+          reductions > exchanges ||
+          (reference && reductions !== exchanges)
+        )
+          throw Error("Invalid exchange counters");
+        fields.frameReductions = reductions;
+        fields.frameExchanges = exchanges;
+      }
     }
     if (
       (!mesh.balls || mesh.miss) &&
@@ -323,6 +389,52 @@ export function auditImpact(data, mesh, ticks, copies, loaded, reference) {
         hits > 0
     )
       throw Error("Unexpected impact onset");
+    if (mesh.rig) {
+      const { head, chest, pelvis, torso } = mesh.rig;
+      const relative = (i, j) =>
+        cells[i].p.map(
+          (x, k) =>
+            x - cells[j].p[k] + data[i * stride + k] - data[j * stride + k],
+        );
+      const a = relative(head, chest),
+        b = relative(pelvis, chest);
+      fields.neckDegrees =
+        (Math.acos(
+          Math.max(
+            -1,
+            Math.min(
+              1,
+              a.reduce((v, x, k) => v + x * b[k], 0) /
+                (Math.hypot(...a) * Math.hypot(...b)),
+            ),
+          ),
+        ) *
+          180) /
+        Math.PI;
+      energy +=
+        240 * ((fields.neckDegrees * Math.PI) / 180 - mesh.rig.rest) ** 2;
+      fields.headVelocityX = data[head * stride + 4] + speed;
+      fields.torsoStrain = 0;
+      for (const i of torso)
+        for (const j of torso)
+          if (i < j) {
+            const rest = Math.hypot(
+              ...cells[i].p.map((x, k) => x - cells[j].p[k]),
+            );
+            fields.torsoStrain = Math.max(
+              fields.torsoStrain,
+              Math.abs(Math.hypot(...relative(i, j)) / rest - 1),
+            );
+          }
+      if (
+        !Number.isFinite(fields.neckDegrees) ||
+        fields.neckDegrees < 150 ||
+        fields.neckDegrees > 178 ||
+        fields.torsoStrain >= 0.04 ||
+        (ticks === 480 && fields.headVelocityX >= speed)
+      )
+        throw Error("Rig response " + JSON.stringify(fields));
+    }
     impulse += wallImpulse;
     contacts += hits;
     momentumError = Math.max(
@@ -450,12 +562,19 @@ function engine(device, pipe, mesh, copies, loaded, reference, work, trace) {
       );
       resources.push(balls, buffer(mesh.cells.length * 16, STORAGE));
       read.push(balls);
+      if (mesh.journal) {
+        const journal = buffer(192 * 4, STORAGE | COPY_SRC);
+        resources.push(journal);
+        read.push(journal);
+      }
     }
     const groups = [
       [5, 6, 7, 8],
       [0, 1, 3, 5, 7],
       [0, 1, 2, 4, 5, 6, 7, ...(mesh.balls ? [10] : [])],
-      ...(mesh.balls ? [[0, 2, 5, 6, 9, 10]] : []),
+      ...(mesh.balls
+        ? [[0, 2, 5, 6, 9, 10, ...(mesh.journal ? [11] : [])]]
+        : []),
     ].map((slots, i) =>
       device.createBindGroup({
         layout: pipe[i].getBindGroupLayout(0),
@@ -474,6 +593,7 @@ function engine(device, pipe, mesh, copies, loaded, reference, work, trace) {
     }
     let ticks = 0;
     const series = [];
+    const ledger = { sum: new Float64Array(6) };
     return {
       destroy,
       async capture(count, stride, settings, probe) {
@@ -528,6 +648,7 @@ function engine(device, pipe, mesh, copies, loaded, reference, work, trace) {
           copies,
           loaded,
           reference,
+          mesh.journal && !probe.resident ? ledger : undefined,
         );
         if (!probe.resident) {
           series.push(row);
@@ -548,15 +669,24 @@ export async function benchmarkC5Impact(options) {
 }
 export async function benchmarkC5RigidImpact({
   miss = false,
+  articulated = false,
   reference = false,
   onProgress,
 } = {}) {
-  if (typeof miss !== "boolean") throw new RangeError("Invalid rigid workload");
-  return runImpact({ reference, onProgress }, miss);
+  if (typeof articulated !== "boolean" || typeof miss !== "boolean")
+    throw new RangeError("Invalid rigid workload");
+  return runImpact({ reference, onProgress }, miss, false, articulated);
+}
+// Use the original N shader and map every displayed frame to locate
+// the first failing sample, even if the resident final balance fails.
+export async function diagnoseC5GroundTorque({ reference = false } = {}) {
+  return runImpact({ reference }, false, true);
 }
 async function runImpact(
   { copies = 1, loadedFraction = 1, reference = false, onProgress } = {},
   miss,
+  legacyDiagnostic = false,
+  articulated = false,
 ) {
   if (
     !Number.isInteger(copies) ||
@@ -571,14 +701,21 @@ async function runImpact(
   if (onProgress !== undefined && typeof onProgress !== "function")
     throw new TypeError("Invalid progress callback");
   const loaded = Math.round(copies * loadedFraction),
-    mesh = impactMesh(),
+    mesh = impactMesh(articulated),
     work = {},
     trace = [];
-  if (miss !== undefined) rigidSetup(mesh, miss);
+  if (miss !== undefined) {
+    rigidSetup(mesh, miss);
+    mesh.journal = !legacyDiagnostic;
+    if (legacyDiagnostic)
+      mesh.lead = mesh.wall - (mesh.balls[0] - mesh.balls[3]);
+  }
   const conn = await requestSceneDevice(true);
   try {
     const device = conn.device,
-      module = device.createShaderModule({ code: shader(mesh.balls) });
+      module = device.createShaderModule({
+        code: shader(mesh.balls, legacyDiagnostic, mesh.rig),
+      });
     const errors = (await module.getCompilationInfo()).messages.filter(
       (m) => m.type === "error",
     );
@@ -596,6 +733,36 @@ async function runImpact(
         }),
       ),
     );
+    if (legacyDiagnostic) {
+      const diagnostic = engine(
+        device,
+        pipe,
+        mesh,
+        1,
+        1,
+        reference,
+        work,
+        trace,
+      );
+      try {
+        for (let frame = 1; frame <= 240; frame++) {
+          await diagnostic.capture(
+            1,
+            2,
+            {},
+            {
+              resident: false,
+              final: frame === 240,
+              pass: {},
+              submitted: () => device.queue.onSubmittedWorkDone(),
+            },
+          );
+        }
+        return { trace, reference };
+      } finally {
+        diagnostic.destroy();
+      }
+    }
     let bytes;
     const result = await runBenchmark(
       "impact",
@@ -629,13 +796,14 @@ async function runImpact(
       values[i + 2] = 0;
       values[i + 3] = 0;
     }
+    if (mesh.journal) values.fill(0, values.length - 64);
     const digest = await crypto.subtle.digest("SHA-256", bytes);
     const stateSha256 = Array.from(new Uint8Array(digest), (b) =>
       b.toString(16).padStart(2, "0"),
     ).join("");
     return {
       ...result,
-      ...(mesh.balls ? { miss } : {}),
+      ...(mesh.balls ? { miss, articulated } : {}),
       trace,
       copies,
       loaded,

@@ -12,7 +12,18 @@ export function rigidSetup(mesh, miss) {
       32 * i,
     );
   }
-  mesh.lead = mesh.wall - (bodies[0] - bodies[3]);
+  // Before the platen, the undeformed shell translates only along x.
+  mesh.lead = 0;
+  for (const i of [0, 32]) {
+    if (
+      mesh.cells.some(
+        ({ p, r }) =>
+          Math.hypot(p[1] - bodies[i + 1], p[2] - bodies[i + 2]) <=
+          r + bodies[i + 3] + 1e-5,
+      )
+    )
+      mesh.lead = Math.max(mesh.lead, mesh.wall - (bodies[i] - bodies[i + 3]));
+  }
   const nodes = new Float32Array(mesh.nodes.length * 2);
   nodes.set(mesh.nodes);
   mesh.cells.forEach((b, i) =>
@@ -21,7 +32,29 @@ export function rigidSetup(mesh, miss) {
   mesh.nodes = nodes;
 }
 
-export const rigidShader = /* wgsl */ `
+// The neck uses the gradient of the interior angle at the chest.
+// Recompute from the same frozen pose in all three incident lanes.
+function neckShader({ head, chest, pelvis, rest }) {
+  return `
+fn neckImpulse(i:u32)->vec3f{
+ const h=${head}u;const c=${chest}u;const p=${pelvis}u;
+ if(i!=h&&i!=c&&i!=p){return vec3f(0);}
+ let centre=nodes[u.cells+c].xyz+state[c].d.xyz;
+ let a=nodes[u.cells+h].xyz+state[h].d.xyz-centre;
+ let b=nodes[u.cells+p].xyz+state[p].d.xyz-centre;
+ let normal=cross(a,b);
+ let n=normal/max(length(normal),1e-8);
+ let gh=cross(a,n)/max(dot(a,a),1e-8);
+ let gp=cross(n,b)/max(dot(b,b),1e-8);
+ let gc= -(gh+gp);
+ let rate=dot(gh,state[h].v.xyz)+dot(gp,state[p].v.xyz)+dot(gc,state[c].v.xyz);
+ let angle=atan2(length(normal),dot(a,b));
+ let gradient=select(select(gc,gp,i==p),gh,i==h);
+ return gradient*((480.*(angle-${rest})+8.*rate)*u.dt);
+}
+`;
+}
+export const rigidShader = (legacy, rig) => /* wgsl */ `
 struct Ball {
  p:vec4f,v:vec4f,spin:vec4f,q:vec4f,
  externalJ:vec4f,events:vec4f,angularJ:vec4f,travel:vec4f,
@@ -32,7 +65,14 @@ var<workgroup> primary:array<vec4f,256>;
 var<workgroup> secondary:array<vec4f,256>;
 var<workgroup> depths:array<vec2f,256>;
 
-// Central normal impulse on b. Fourth component is the sampled overlap.
+${
+  legacy
+    ? `// Central normal`
+    : `@group(0) @binding(11) var<storage,read_write> ledger:array<vec2f>;
+var<workgroup> touched:atomic<u32>;
+var<workgroup> reduce:u32;
+// Central normal`
+} impulse on b. Fourth component is the sampled overlap.
 fn collide(p:vec4f,v:vec4f,b:Ball)->vec4f{
  let delta=b.p.xyz-p.xyz;let extent=b.p.w+p.w;
  if(dot(delta,delta)>=extent*extent){return vec4f(0);}
@@ -43,7 +83,12 @@ fn collide(p:vec4f,v:vec4f,b:Ball)->vec4f{
  return vec4f(impulse*n,depth);
 }
 
-fn roll(old:Ball,total:vec4f,pair:vec4f,depth:f32)->Ball{
+fn roll(old:Ball,total:vec4f,pair:vec4f,${
+  legacy
+    ? `depth:f32)->Ball{`
+    : `depth:f32,slot:u32)->Ball{
+ ledger[slot]=vec2f(0);`
+}
  var b=old;
  // At exact rest the floor reaction cancels weight. No time-dependent wake.
  if(old.p.y==old.p.w && all(old.v.xyz==vec3f(0)) && all(old.spin.xyz==vec3f(0)) && total.w==0. && pair.w==0. && depth==0.){return old;}
@@ -63,9 +108,25 @@ fn roll(old:Ball,total:vec4f,pair:vec4f,depth:f32)->Ball{
   let slip=v+cross(w,lever);
   let tangent= -vec3f(slip.x,0,slip.z)*min(m/3.5,.38*normal/max(length(slip),1e-8));
   let torqueJ=cross(lever,tangent);
-  v+=tangent/m;w+=torqueJ/inertia;
+  ${
+    legacy
+      ? `v+=tangent/m;w+=torqueJ/inertia;`
+      : `v+=tangent/m;
+  // Retain fine impulses separately. High terms are exact binary grid
+  // multiples throughout the fixture. Log raw ground forces independently.
+  ledger[slot]=tangent.xz;
+  let delta=torqueJ.xz+b.travel.zw;
+  let high=round(delta*4096.)/4096.;
+  let fine=delta-high;
+  b.travel=vec4f(b.travel.xy,fine);`
+  }
   outside+=tangent+vec3f(0,normal,0);
-  b.angularJ+=vec4f(torqueJ,length(tangent));
+  ${
+    legacy
+      ? `b.angularJ+=vec4f(torqueJ,length(tangent));`
+      : `b.angularJ+=vec4f(high.x,0.,high.y,length(tangent));
+  w=(b.angularJ.xyz+vec3f(fine.x,0.,fine.y))/inertia;`
+  }
   if(length(tangent)>0.0){b.externalJ.w+=1.0;}
  }
  let q=b.q;
@@ -79,7 +140,7 @@ fn roll(old:Ball,total:vec4f,pair:vec4f,depth:f32)->Ball{
  return b;
 }
 
-// One frozen read per endpoint, then reduce only the impulses on each sphere.
+${rig ? neckShader(rig) : ""}// One frozen read per endpoint, then reduce only the impulses on each sphere.
 // A single 256-lane group owns the complete independent shell.
 @compute @workgroup_size(256) fn exchange(@builtin(local_invocation_index) i:u32){
  let a=balls[0];let b=balls[1];
@@ -89,25 +150,47 @@ fn roll(old:Ball,total:vec4f,pair:vec4f,depth:f32)->Ball{
   let rest=nodes[u.cells+i];
   let p=rest+vec4f(state[i].d.xyz+vec3f(shift,0,0),0);
   let v=vec4f(state[i].v.xyz+vec3f(u.speed,0,0),nodes[i].y);
-  ca=collide(p,v,a);cb=collide(p,v,b);
+  ${
+    legacy
+      ? `ca=collide(p,v,a);cb=collide(p,v,b);`
+      : `if(u.full!=0u || all(abs(p.xyz-a.p.xyz)<=vec3f(p.w+a.p.w+1e-5))){ca=collide(p,v,a);}
+  if(u.full!=0u || all(abs(p.xyz-b.p.xyz)<=vec3f(p.w+b.p.w+1e-5))){cb=collide(p,v,b);}
+  if(ca.w>0. || cb.w>0.){atomicStore(&touched,1u);}`
+  }
   depths[i]=vec2f(ca.w,cb.w);
   ca.w=select(0.,1.,dot(ca.xyz,ca.xyz)>0.);
   cb.w=select(0.,1.,dot(cb.xyz,cb.xyz)>0.);
-  kick[i]=ca+cb;
+  kick[i]=ca+cb;${rig ? "kick[i]+=vec4f(neckImpulse(i),0);" : ""}
  }
  primary[i]=ca;secondary[i]=cb;
  storageBarrier();
- for(var stride=128u;stride>0u;stride>>=1u){
+${
+  legacy
+    ? ` for(var stride=128u;`
+    : ` workgroupBarrier();
+ if(i==0u){reduce=atomicLoad(&touched);}
+ let needed=workgroupUniformLoad(&reduce)!=0u || u.full!=0u;
+ if(needed){
+ for(var stride=128u;`
+}stride>0u;stride>>=1u){
   workgroupBarrier();
   if(i<stride){
    primary[i]+=primary[i+stride];secondary[i]+=secondary[i+stride];
    depths[i]=max(depths[i],depths[i+stride]);
   }
  }
+${
+  legacy
+    ? ` if(i==0u){
+  let pair=`
+    : ` }
  if(i==0u){
-  let pair=collide(a.p,a.v,b);
-  balls[0]=roll(a,primary[0],vec4f(-pair.xyz,pair.w),depths[0].x);
-  balls[1]=roll(b,secondary[0],pair,depths[0].y);
+  let slot=u32(state[0].v.w)%32u;
+  ledger[64u+slot]=vec2f(select(0.,1.,needed),1.);
+  let pair=`
+}collide(a.p,a.v,b);
+  balls[0]=roll(a,primary[0],vec4f(-pair.xyz,pair.w),${legacy ? `depths[0].x);` : `depths[0].x,slot);`}
+  balls[1]=roll(b,secondary[0],pair,${legacy ? `depths[0].y);` : `depths[0].y,slot+32u);`}
  }
 }
 `;
@@ -121,7 +204,7 @@ export const floorShader = /* wgsl */ `
  state[id].padding.y+=kick[i].w;
 `;
 
-export function auditRigid(data, momentum, witness, miss, ticks) {
+export function auditRigid(data, momentum, witness, miss, ticks, ledger) {
   let energy = 0;
   const fields = {};
   for (const [index, name] of ["primary", "secondary"].entries()) {
@@ -138,12 +221,51 @@ export function auditRigid(data, momentum, witness, miss, ticks) {
       throw Error("Rigid overlap");
     if (Math.abs(Math.hypot(...b.slice(12, 16)) - 1) > 1e-5)
       throw Error("Invalid orientation");
+    let worst = 0;
+    if (ledger) {
+      // Reconstruct r cross J independently in double precision, over the
+      // mapped replay only. The resident final bytes must match that replay.
+      for (let j = 64 + index * 64; j < 128 + index * 64; j += 2) {
+        ledger.sum[index * 3] -= r * data[j + 1];
+        ledger.sum[index * 3 + 2] += r * data[j];
+      }
+    }
     for (let k = 0; k < 3; k++) {
-      if (Math.abs(inertia * b[8 + k] - b[24 + k]) > 1e-3)
-        throw Error("Ground torque imbalance");
+      const omega = b[8 + k],
+        actual = inertia * omega;
+      const stored = b[24 + k] + (k === 0 ? b[30] : k === 2 ? b[31] : 0);
+      const independent = ledger?.sum[index * 3 + k] ?? null;
+      const residual = Math.max(
+        Math.abs(actual - stored),
+        independent === null
+          ? 0
+          : Math.max(
+              Math.abs(actual - independent),
+              Math.abs(stored - independent),
+            ),
+      );
+      if (residual > 1e-3)
+        throw Error(
+          "Ground torque imbalance " +
+            JSON.stringify({
+              body: name,
+              ticks,
+              axis: k,
+              inertia,
+              omega,
+              actual,
+              stored,
+              independent,
+              residual,
+              frictionEvents: b[19],
+              absoluteTangent: b[27],
+            }),
+        );
+      worst = Math.max(worst, residual);
       momentum[k] += m * b[4 + k] - b[16 + k];
       energy += 0.5 * (m * b[4 + k] ** 2 + inertia * b[8 + k] ** 2);
     }
+    fields[name + "TorqueError"] = worst;
     energy += 9.81 * m * (b[1] - r);
     witness -= b[20];
     if (miss && (b[11] || b[20] || b[21] || b[23]))

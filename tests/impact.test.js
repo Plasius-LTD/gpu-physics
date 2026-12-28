@@ -130,3 +130,60 @@ test("rigid audit checks both endpoints, rest control and kinetic energy", async
   state[22] = 0.03;
   assert.throws(() => auditRigid(state, p, 1, false, 10), /overlap/);
 });
+
+test("ground impulse reconstruction is independent of agreement between omega and stored momentum", async () => {
+  const { rigidSetup, auditRigid } =
+    await import("../src/scenes/rigid-impact.js");
+  const mesh = impactMesh();
+  rigidSetup(mesh, false);
+  const data = new Float32Array(64 + 128);
+  data.set(mesh.balls);
+  data[65] = 0.01;
+  const check = () =>
+    auditRigid(data, [0, 0, 0], 0, false, 2, { sum: new Float64Array(6) });
+  assert.throws(
+    check,
+    /Ground torque imbalance.*primary.*ticks.*2.*independent/,
+  );
+  data[24] = -data[3] * data[65];
+  data[8] = data[24] / (0.4 * data[7] * data[3] ** 2);
+  assert.ok(check().fields.primaryTorqueError < 1e-7);
+  data[8] += 0.01;
+  assert.throws(check, /Ground torque imbalance.*primary.*ticks.*2.*omega/);
+});
+
+test("seat rig uses the six C5 torso nodes and reciprocal head springs", () => {
+  const m = impactMesh(true);
+  assert.equal(m.cells.length, 222);
+  assert.equal(m.links[m.rig.head].length, 4);
+  assert.equal(m.rig.torso.length, 6);
+  for (const i of m.rig.torso)
+    assert.ok(
+      m.links[i].some((e) => m.cells[e.other].material?.startsWith("seat")),
+    );
+});
+
+test("seat rig checks the rest angle, excessive neck bending and false work before wake", async () => {
+  const { rigidSetup, rigidShader } =
+    await import("../src/scenes/rigid-impact.js");
+  const mesh = impactMesh(true);
+  rigidSetup(mesh, true);
+  assert.equal(mesh.lead, 0);
+  assert.match(rigidShader(false, mesh.rig), /neckImpulse/);
+  assert.doesNotMatch(rigidShader(false), /neckImpulse/);
+  mesh.journal = true;
+  const data = new Float32Array(impactWords(mesh, 1));
+  data.set([32, 1 / 6, 32, 0], data.length - 260);
+  data.set(mesh.balls, data.length - 256);
+  const check = () =>
+    auditImpact(data, mesh, 2, 1, 1, false, { sum: new Float64Array(6) });
+  const row = check();
+  assert.ok(Math.abs(row.neckDegrees - 170.074) < 0.001);
+  assert.ok(row.torsoStrain < 1e-10);
+  assert.equal(row.frameReductions, 0);
+  data[data.length - 1] = 1;
+  assert.throws(check, /exchange counters/);
+  data[data.length - 1] = 0;
+  data[mesh.rig.head * 32] = 0.4;
+  assert.throws(check, /Rig response/);
+});

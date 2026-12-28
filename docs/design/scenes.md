@@ -458,3 +458,55 @@ follows from the work counts. Discrete contacts, spherical proxies and
 the single-shell bound exclude general CCD, calibrated vehicle dynamics,
 arbitrary rotating polyhedra and inter-shell contact. Occupant, joint
 and subdivision coupling remain outside this experiment.
+
+### O · Independent angular balance and conservative contact work
+
+N accumulated angular velocity and impulse separately. The old failing
+hardware trace lacks the residual, so its numerical cause is open. The
+diagnostic reproduces the original WGSL and checks each two-tick readback.
+Errors include body, tick, axis, inertia, angular velocity, stored and
+inferred angular momentum and friction exposure.
+
+In O the authoritative spin state is angular momentum. Accumulate coarse
+binary multiples of 1/4096 kg m²/s and carry the remaining signed x,z
+increments in two fine components. This avoids repeated rounding of tiny
+impulses against a large running value. The vertical component stays zero
+for a vertical lever. Derive angular velocity from their sum and I. The
+mapped audit independently sums the 32 raw tangential impulse pairs per
+body per frame in double precision, with torque components −rJz and rJx.
+No CPU result feeds the solver. Require all three estimates to agree to
+0.001 kg m²/s on every axis. The resident path retains the last frame
+of impulses and must match the mapped final bytes exactly.
+
+Before loading, sphere contact can only occur along the swept x path if
+the transverse circles intersect. Use a 10 μm margin. Wake by the platen
+even for a transverse miss. After activation check current positions at
+every substep. Reject disjoint expanded boxes and skip the reduction tree
+only after a group-wide vote confirms zero overlap. Continue loose pair
+and ground motion even then. Full refinement runs the unpruned reduction.
+Frame counters are excluded from the physical comparison. Retain all
+raw impulses. There is still one exchange dispatch per active substep.
+
+#### Optional seat rig
+
+The glancing fixture can add the six actual C5 torso points and the head.
+Reuse the complete torso graph and chest-to-head link. Tie hips and pelvis
+to their closest seat cells, and shoulders and chest to the seatback.
+Two shoulder stays and a pelvic stay support the head. Elastic multipliers
+relative to the 90 kN/m base are 5 for torso and chest-to-head links, 1 for
+seat braces, 2 for shoulder stays and 3 for the pelvic stay. Damping is
+240 N s/m on rig links. These are mechanical fixture values. The initial
+weak rig exceeded 10% strain. A direct head-to-seatback restraint increased
+angle excursions and was rejected.
+
+Use a three-point angular spring at the chest with the C5 rest angle,
+480 N m/rad stiffness and 8 N m s/rad damping. Each incident lane reads the
+same frozen positions and velocities. The two outer gradients are normal
+to the segments. Their negative sum acts on the chest. Gather subtracts
+the potential gradient impulse and the audit includes spring energy.
+The cross-product normalization has a small denominator guard and is
+singular at collinearity. Reject any sampled angle outside 150–178 degrees,
+torso strain reaching 4%, or a head that never slows from 10 m/s.
+These are two-tick samples, not guaranteed continuous limits. No anatomical
+or injury inference follows. Mechanical braces replace belt slack, and
+limbs, internal occupant contact and splitting remain outside this test.

@@ -442,3 +442,17 @@ test("rigid exchange runs between every frozen evaluation and gather, leaving M 
  await assert.rejects(benchmarkC5Impact(),/clock/);
  assert.equal(digest,"6b1d1cd7a6da2d0a91cbb268e6ad67aff158b0e3cdec447d63e3109f9cb40a0c");
 });
+
+test("the N diagnostic preserves the exact failed shader and audits the first frame",async(t)=>{
+ const {diagnoseC5GroundTorque}=await import("../src/scenes.js");
+ const {createHash}=await import("node:crypto");
+ const {calls,device}=noOpDevice(t);
+ device.queue.onSubmittedWorkDone=async()=>{};
+ device.createComputePipelineAsync=async({compute})=>({name:compute.entryPoint,getBindGroupLayout(){}});
+ const create=device.createShaderModule;
+ let digest;
+ device.createShaderModule=d=>{digest=createHash("sha256").update(d.code).digest("hex");return create(d)};
+ await assert.rejects(diagnoseC5GroundTorque(),/clock/);
+ assert.equal(calls.groups.length,97);
+ assert.equal(digest,"bc1118a0c7d3d6c47b5597d6ebb05f6ed48aa5612ce21b5db13e42db13a674a4");
+});

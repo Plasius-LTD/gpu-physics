@@ -370,3 +370,15 @@ with `reference:true` and compare `stateSha256` and the physical fields
 of every trace row on the same adapter. The second ball must roll without
 a direct shell hit. See [the fixture and limits](docs/design/scenes.md).
 This opt-in experiment leaves the full crash scene unchanged.
+
+The rolling benchmark reports per-body torque errors in kg m²/s and the
+number of exchange and reduction groups per frame. To diagnose the previous
+N shader, call `diagnoseC5GroundTorque()` separately. It replays N and throws
+on the first failed two-tick sample. Use the corrected
+`benchmarkC5RigidImpact()` for current hardware measurements.
+
+Pass `{articulated:true}` to the rolling benchmark to include the C5
+torso and a sprung neck. The seat rig returns neck angle, head velocity
+and torso strain at every displayed frame. The seat and shoulder braces
+transmit reaction forces back to the shell. This is a mechanical fixture
+with no injury calibration or occupant-to-cabin collision model.
