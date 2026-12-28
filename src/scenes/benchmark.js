@@ -97,7 +97,7 @@ async function measure(mode, count, conn, spec, warmup, querySet, onProgress) {
     samples = [];
   const engine = spec.create(conn);
   try {
-    let previous = (spec.start.bodies ?? spec.start.balls).flatMap((b) =>
+    let previous = spec.startPositions ?? (spec.start.bodies ?? spec.start.balls).flatMap((b) =>
       b.p.map(Math.fround),
     );
     let hits = 0,
@@ -132,7 +132,7 @@ async function measure(mode, count, conn, spec, warmup, querySet, onProgress) {
       );
       let contacts = 0;
       if (state) {
-        const result = validate(spec, state, previous);
+        const result = spec.validate ? spec.validate(state) : validate(spec, state, previous);
         contacts = result.hits - hits;
         hits = result.hits;
         previous = result.positions;
@@ -156,7 +156,14 @@ async function measure(mode, count, conn, spec, warmup, querySet, onProgress) {
       });
       onProgress?.({ mode, frame, ticks });
     }
-    return { samples, bytes };
+    const submitted = engine.workgroups === undefined ? undefined : {
+      dispatches: engine.dispatches,
+      workgroups: engine.workgroups,
+      bodySlots: engine.n,
+      bonds: engine.ne,
+      capsules: engine.capsuleCount,
+    };
+    return { samples, bytes, submitted };
   } finally {
     engine.destroy();
   }
@@ -188,6 +195,7 @@ export async function runBenchmark(id, conn, spec, onProgress) {
       !resident.bytes.every((b, i) => b === readback.bytes[i])
     )
       throw Error("Resident and readback final states differ");
+    spec.recordFinal?.(resident.bytes);
     // Resident state stays on-device. Attribute hit deltas from the matched replay.
     resident.samples.forEach((s, i) => {
       s.contacts = readback.samples[i].contacts;
@@ -203,6 +211,7 @@ export async function runBenchmark(id, conn, spec, onProgress) {
       software,
       timestampQuery,
       stateMatch: true,
+      ...(resident.submitted && {submitted: resident.submitted}),
       frames,
       warmupFrames,
       ticksPerFrame,

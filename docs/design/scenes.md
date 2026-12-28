@@ -64,15 +64,25 @@ but cannot exclude an intersecting interval. An expanded box check filters
 coarse-cell candidates before the connectivity lookup. Dormant children
 enter the masks immediately upon activation. Capacity remains 512 slots.
 
-Limb evaluation reads the newly projected bodies directly. A workgroup
-evaluates four voxel receivers, each against 16 capsule edges at a time.
-One workgroup per articulated endpoint tests all active voxels against
-its incident capsules. Each lane writes its own result and marks a bit
-for positive contacts. One lane gathers set bits in ascending voxel
-order for each successive edge. This preserves the original floating
-point sum even when several voxels touch a joint. No host-side collision
-filter or stale mask participates. The segment search retains all twelve
-refinements and reuses the resulting sphere contact for depth and normal.
+Limb evaluation reads the newly projected bodies directly. A 256-lane
+workgroup builds up to 16 capsule bounds and visits each slot once for
+candidate generation. An active voxel reserves an ordered run of jobs
+with one atomic addition. Each job evaluates the twelve-step segment
+search once, producing a voxel correction and two joint corrections.
+Joint receivers gather positive bits in ascending edge and voxel order.
+Voxels gather by edge order. No floating-point atomics or host contact
+filter participate. If the candidate count exceeds 192 or there are more
+than 16 capsules, every receiver evaluates the full ordered list instead.
+The queue never limits the number of physical contacts.
+
+For the default crash this makes the limb dispatch one workgroup instead
+of 100. Including other kernels, a two-tick frame submits 532 workgroups
+instead of 3,700, still across 104 dispatches. The returned submitted
+counts cover the 480 measured ticks of one benchmark mode. These counts
+cannot measure occupancy or the latency of a single larger workgroup.
+Core fit and sequential dependencies remain. Test cases at 1, 191, 192,
+193 and 256 simultaneous candidates compare joint and voxel velocities to
+the pre-queue solver.
 
 For each core fit, 64 lanes gather positions and rest data into at most
 16 KiB of workgroup memory. Mass and covariance sums retain ascending
@@ -242,3 +252,39 @@ prefix and early box filter. A deliberately unguarded variant must miss a
 contact caused by another collision. All instrumentation is test-only.
 Counts include slots visited before shape and connectivity rejection.
 The full installed public-entry suite is a separate qualification.
+
+### Isolated island benchmark
+
+Use benchmarkVoxelIslands with cells of 64, 256, 1024 and 4096, loadedFraction
+of 0, 0.25 and 1, and reference both false and true. Each 16-cell bar
+moves on a separate track, translating by 1/1024 metre per fixed tick
+without angular loading. Initially all local displacements are zero.
+The selected bars meet opposing kinematic plates after eight ticks.
+Travel increases by 5 mm per tick to 80 mm per end. These equal loads
+cancel in net force and torque. The local penetration drives activation.
+
+A GPU classification dispatch updates aggregate translations, appends
+affected IDs and sets an indirect dispatch count. Each active bar uses
+one 16-lane workgroup. One writer owns each cell in sixteen Jacobi
+iterations. A barrier separates reads and writes. A four-stage tree
+reduction computes peak axial strain. Activated bars stay active.
+Two counter buffers permit two ticks per command submission. Separate
+storage for each bar prevents conflicts regardless of append order.
+
+The reference mode refines every bar. Each run verifies both contacts,
+positive strain, symmetry, translation, no spurious unloaded deformation,
+and equivalence of resident and mapped bytes. Compare stateSha256 between
+the adaptive and reference reports. Only the per-bar solve counter is
+cleared for that comparison. Work counters report executed island ticks,
+two endpoint contact indicators per loaded bar per tick when both plates
+engage, 15 bond projections per iteration per refined bar, and total
+classification plus refinement workgroups. Work is measured over all
+480 ticks, excluding ten warm-up frames.
+
+This is an independent axial contact benchmark. Disjoint tracks and
+fixed local orientation are essential preconditions. General connected
+crash structures can exchange angular momentum, rupture and transmit
+stress through the fitted chassis. They keep the original full C5 physics.
+Do not infer general cluster sleep, angular inertia, continuous collision
+detection, authoritative PVOX compliance or physical GPU speed from this
+benchmark. Run the full crash on the intended hardware separately.

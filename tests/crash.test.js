@@ -1,4 +1,4 @@
-import { openPhysicsScene, verifyPhysicsScenes } from "../src/scenes.js";
+import { openPhysicsScene, verifyPhysicsScenes, benchmarkVoxelIslands } from "../src/scenes.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { makeScene, initial, audit } from "../src/scenes/crash.js";
@@ -80,7 +80,7 @@ function setGlobal(t, key, value) {
 // qualify as a successful GPU proof. No integration occurs in this test.
 function noOpDevice(t, markers = false) {
   const calls = { groups: [], bindings: [], encoders: 0, submissions: 0, maps: 0, copies: [] };
-  setGlobal(t, "GPUBufferUsage", { STORAGE: 1, COPY_DST: 2, COPY_SRC: 4, UNIFORM: 8, MAP_READ: 16 });
+  setGlobal(t, "GPUBufferUsage", { STORAGE: 1, COPY_DST: 2, COPY_SRC: 4, UNIFORM: 8, MAP_READ: 16, INDIRECT: 32 });
   setGlobal(t, "GPUMapMode", { READ: 1 });
   const buffers = [];
   let dispatches = 0;
@@ -93,6 +93,12 @@ function noOpDevice(t, markers = false) {
     },
     dispatchWorkgroups(n) {
       calls.groups.push([this.entry, n]);
+      dispatches++;
+    },
+    dispatchWorkgroupsIndirect(args, offset) {
+      assert.equal(offset, 0);
+      assert.deepEqual([...args.initial], [0, 1, 1]);
+      calls.groups.push([this.entry, args]);
       dispatches++;
     },
     end() {},
@@ -147,6 +153,11 @@ function noOpDevice(t, markers = false) {
     createCommandEncoder() {
       calls.encoders++;
       return {
+        clearBuffer(args, offset, size) {
+          assert.equal(args.size, 12);
+          assert.equal(offset, 0);
+          assert.equal(size, 4);
+        },
         beginComputePass() {
           return pass;
         },
@@ -314,15 +325,15 @@ test("Oversized crash fixtures cannot silently exceed the GPU bounds table", (t)
 });
 
 
-test("C5 dispatches disjoint voxel and articulated endpoint jobs", async (t) => {
+test("C5 resolves each limb queue in one workgroup", async (t) => {
   const { calls } = noOpDevice(t, true);
   const session = await openPhysicsScene("crash");
   try {
     await session.step();
     const limbs = calls.groups.filter(([entry]) => entry === "limbContact");
     assert.equal(limbs.length, 16);
-    // Four voxel receivers per group plus one cooperative group per endpoint.
-    assert.ok(limbs.every(([, n]) => n === Math.ceil(338 / 4) + 15));
+    // One cooperative group shares ordered receiver results.
+    assert.ok(limbs.every(([, n]) => n === 1));
   } finally {
     session.dispose();
   }
@@ -362,4 +373,23 @@ test("Each tick rebuilds contacts after fracture and before reuse, even across c
   } finally {
     solver.destroy();
   }
+});
+
+test("island benchmark rejects no-op indirect dispatch and releases warmup buffers", async (t) => {
+  const { calls, device, buffers } = noOpDevice(t);
+  device.queue.onSubmittedWorkDone = async () => {};
+  device.createComputePipelineAsync = async ({ compute }) => ({
+    name: compute.entryPoint,
+    getBindGroupLayout() {},
+  });
+  await assert.rejects(benchmarkVoxelIslands(), /Invalid rigid translation/);
+  assert.equal(calls.groups.length, 40);
+  assert.equal(calls.maps, 1);
+  for (let i = 0; i < calls.groups.length; i += 4) {
+    const row = calls.groups.slice(i, i + 4);
+    assert.deepEqual(row.map(([pipeline]) => pipeline.name), ["classify", "refine", "classify", "refine"]);
+    assert.notEqual(row[1][1], row[3][1]);
+  }
+  assert.ok(buffers.length && buffers.every((b) => b.destroyed));
+  assert.equal(device.destructions, 1);
 });

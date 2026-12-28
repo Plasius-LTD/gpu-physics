@@ -195,3 +195,4 @@ export async function benchmarkPhysicsScene(id, { onProgress } = {}) {
     conn.device.destroy();
   }
 }
+export {benchmarkVoxelIslands} from "./scenes/islands.js";

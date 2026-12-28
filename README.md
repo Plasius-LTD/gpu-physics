@@ -322,3 +322,25 @@ both bodies' displacement before reusing a candidate. A body outside the
 The margin affects filtering only. It does not allow penetration, put bodies
 to sleep, or change capsule, stress or fracture resolution. These contacts
 remain discrete. See [the design notes](docs/design/scenes.md) for limits.
+
+C5 now packs up to 192 potential capsule/voxel pairs into one cooperative
+workgroup each iteration. Each accepted pair feeds both joints and the
+voxel. An oversized queue falls back to the complete ordered solve.
+
+For an independent scaling test, run the following in a secure WebGPU page.
+
+```js
+import { benchmarkVoxelIslands } from "@plasius/gpu-physics/scenes";
+const options = { cells: 256, loadedFraction: 0.25 };
+const queued = await benchmarkVoxelIslands(options);
+const full = await benchmarkVoxelIslands({ ...options, reference: true });
+if (queued.stateSha256 !== full.stateSha256) throw Error("Island state diverged");
+console.log(queued.work, queued.resident.summary.totalMs);
+```
+
+Each detached 16-cell bar translates on its own track. Opposing platens
+compress selected bars after eight ticks. The GPU enqueues local constraint
+work under compression even though net force and torque cancel. This
+isolated axial test has no rotation, inter-bar collisions or fracture.
+Use the full crash proof and timing separately. A passing bar benchmark
+does not qualify C5 or authoritative PVOX.

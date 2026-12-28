@@ -24,3 +24,16 @@ The tradeoff is a second purpose-built kernel layout and substantial dispatch
 cost for C5. No authoritative world, networking, PVOX, safety or general rigid
 body contract changes. Roll back by removing the opt-in import and retaining
 the previous downstream pin. See the [qualification design](../design/scenes.md).
+
+## Cooperative contacts and island scheduling
+
+Use one ordered pair queue for the bounded C5 limb island. Limit scratch
+allocation, never the number of resolved contacts. Preserve the direct
+solve for overflow. Dispatch count alone cannot predict speed, so compare
+equal-fidelity installed packages on the same hardware.
+
+Exercise indirect per-cluster refinement separately on disjoint translating
+bars. A local load, including balanced compression, activates the complete
+bar. This isolates classification and parallel reduction without assuming
+that an apparently quiet crash cell can safely ignore neighbouring stress.
+See the design notes for limits and the full-work reference mode.

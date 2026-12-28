@@ -448,9 +448,10 @@ fn solveContacts(i:u32,seed:bool,reuse:bool){
 // distance constraint plus two disjoint endpoint spheres. The contact
 // gradient distributes the correction between both joint masses and
 // the contacted voxel; no passenger position clamp or seat glue.
-fn capsuleDelta(a:Body,b:Body,v:Body,r:f32,which:u32)->vec4f{
+struct PairDelta { a:vec4f,b:vec4f,v:vec4f }
+fn capsulePair(a:Body,b:Body,v:Body,r:f32)->PairDelta{
  let lo=v.p.xyz-vec3f(v.p.w);let hi=v.p.xyz+vec3f(v.p.w);
- if(any(max(a.p.xyz,b.p.xyz)+vec3f(r)<lo)||any(min(a.p.xyz,b.p.xyz)-vec3f(r)>hi)){return vec4f(0);}
+ if(any(max(a.p.xyz,b.p.xyz)+vec3f(r)<lo)||any(min(a.p.xyz,b.p.xyz)-vec3f(r)>hi)){return PairDelta();}
  var l=0.0;var h=1.0;
  for(var k=0u;k<12u;k++){
   let m=mix(l,h,1.0/3.0);let n=mix(l,h,2.0/3.0);
@@ -461,87 +462,108 @@ fn capsuleDelta(a:Body,b:Body,v:Body,r:f32,which:u32)->vec4f{
  let t=(l+h)*.5;let p=mix(a.p.xyz,b.p.xyz,t);
  var sphere=a;sphere.p=vec4f(p,r);sphere.old=vec4f(mix(a.old.xyz,b.old.xyz,t),a.old.w);
  let hit=sphereVoxel(sphere,v);
- if(hit.w<=0.0||dot(hit.xyz,hit.xyz)<.5){return vec4f(0);}
+ if(hit.w<=0.0||dot(hit.xyz,hit.xyz)<.5){return PairDelta();}
  let s=1.0-t;
  let den=a.v.w*s*s+b.v.w*t*t+v.v.w;
- if(den<.000001){return vec4f(0);}
- let w=select(select(-v.v.w,b.v.w*t,which==1u),a.v.w*s,which==0u);
- return vec4f(hit.xyz*hit.w*w/den,1.0);
+ if(den<.000001){return PairDelta();}
+ return PairDelta(vec4f(hit.xyz*hit.w*(a.v.w*s)/den,1.0),
+                  vec4f(hit.xyz*hit.w*(b.v.w*t)/den,1.0),
+                  vec4f(hit.xyz*hit.w*(-v.v.w)/den,1.0));
 }
-// The same dispatch has two disjoint output domains. Four groups of
-// sixteen lanes evaluate voxel receivers. Each articulated receiver gets
-// a whole workgroup and traverses its capsule edges in source order.
-var<workgroup> delta:array<vec4f,512>;
-var<workgroup> occupied:array<atomic<u32>,16>;
-var<workgroup> degree:u32;
+// One workgroup owns the complete capsule island. Atomic reservations
+// select scratch addresses only. All sums follow source edge / slot order.
+var<workgroup> limitsLo:array<vec3f,16>;
+var<workgroup> limitsHi:array<vec3f,16>;
+var<workgroup> rows:array<u32,512>;
+var<workgroup> jobs:array<u32,192>;
+var<workgroup> results:array<PairDelta,192>;
+var<workgroup> positive:array<atomic<u32>,256>;
+var<workgroup> queued:atomic<u32>;
 
-fn applyLimb(i:u32, sum:vec4f){
- var b=src[i];
- if(b.tags.x!=0u){
-  b.p=vec4f(b.p.xyz+sum.xyz/max(1.0,sum.w*.75),b.p.w);
-  bounds(&b);
+fn queueVoxel(i:u32){
+ let b=src[i];
+ if(b.tags.x==0u||b.tags.z==0u||b.tags.x==2u){return;}
+ let lo=b.p.xyz-vec3f(b.p.w);let hi=b.p.xyz+vec3f(b.p.w);
+ var mask=0u;
+ for(var e=0u;e<u.capsules;e++){
+  if(all(limitsHi[e]>=lo)&&all(limitsLo[e]<=hi)){mask|=1u<<e;}
  }
- dst[i]=b;
+ if(mask==0u){return;}
+ let offset=atomicAdd(&queued,countOneBits(mask));
+ rows[i]=(offset<<16u)|mask;
+ var j=offset;
+ while(mask!=0u && j<192u){
+  jobs[j]=(i<<4u)|firstTrailingBit(mask);mask&=mask-1u;j++;
+ }
 }
-@compute @workgroup_size(64) fn limbContact(@builtin(workgroup_id) group:vec3u,@builtin(local_invocation_index) lane:u32){
- let voxelGroups=(u.n+3u)/4u;
+fn pairAt(i:u32,e:u32)->PairDelta{
+ let edge=fitData[8u+e];
+ return capsulePair(src[u32(edge.x)],src[u32(edge.y)],src[i],edge.z);
+}
+fn limbSum(i:u32,fast:bool)->vec4f{
+ let b=src[i];
  var sum=vec4f(0);
- if(group.x<voxelGroups){
-  let i=group.x*4u+lane/16u;
-  let index=lane%16u;
-  let b=src[min(i,u.n-1u)];
-  let voxel=i<u.n && b.tags.x!=0u && b.tags.x!=2u && b.tags.z!=0u;
-  for(var base=0u;base<u.capsules;base+=16u){
-   var d=vec4f(0);
-   if(voxel && base+index<u.capsules){
-    let e=fitData[8u+base+index];
-    d=capsuleDelta(src[u32(e.x)],src[u32(e.y)],b,e.z,2u);
-   }
-   delta[lane]=d;
-   workgroupBarrier();
-   if(index==0u && voxel){
-    for(var j=0u;j<min(16u,u.capsules-base);j++){sum+=delta[lane+j];}
-   }
-   workgroupBarrier();
-  }
-  if(index==0u && i<u.n && b.tags.x!=2u){applyLimb(i,sum);}
-  return;
- }
- // The static incidence list omits non-capsule edges. Subdivision can
- // activate voxels but never changes the articulated endpoint set.
- let row=u.endpointBase+(group.x-voxelGroups)*u.endpointStride;
- let i=adjacent[row];
- if(lane==0u){degree=adjacent[row+1u];}
- let n=workgroupUniformLoad(&degree);
- for(var k=0u;k<n;k++){
-  if(lane<16u){atomicStore(&occupied[lane],0u);}
-  workgroupBarrier();
-  let e=edges[adjacent[row+2u+k]];
-  let a=src[e.ids.x];let b=src[e.ids.y];
-  let which=select(1u,0u,i==e.ids.x);
-  for(var j=lane;j<u.n;j+=64u){
-   if(src[j].tags.z==0u||src[j].tags.x==0u){continue;}
-   let d=capsuleDelta(a,b,src[j],e.data.w,which);
-   if(d.w>0.0){
-    delta[j]=d;
-    atomicOr(&occupied[j/32u],1u<<(j%32u));
-   }
-  }
-  workgroupBarrier();
-  // A parallel sum would reorder floating point contributions. Reduce
-  // only the occupied slots, in ascending voxel order like the reference.
-  if(lane==0u){
-   for(var word=0u;word<(u.n+31u)/32u;word++){
-    var bits=atomicLoad(&occupied[word]);
-    while(bits!=0u){
-     sum+=delta[word*32u+firstTrailingBit(bits)];
-     bits&=bits-1u;
+ if(b.tags.x==2u){
+  for(var k=0u;k<u.capsules;k++){
+   let e=fitData[8u+k];
+   let left=i==u32(e.x);
+   if(!left && i!=u32(e.y)){continue;}
+   if(fast){
+    for(var w=0u;w<(u.n+31u)/32u;w++){
+     var bits=atomicLoad(&positive[16u*k+w]);
+     while(bits!=0u){
+      let j=w*32u+firstTrailingBit(bits);bits&=bits-1u;
+      let row=rows[j];
+      let hit=results[(row>>16u)+countOneBits(row&((1u<<k)-1u))];
+      sum+=select(hit.b,hit.a,left);
+     }
+    }
+   }else{
+    for(var j=0u;j<u.n;j++){
+     if(src[j].tags.x==0u||src[j].tags.z==0u){continue;}
+     let hit=pairAt(j,k);sum+=select(hit.b,hit.a,left);
     }
    }
   }
-  workgroupBarrier();
+ }else if(b.tags.x!=0u && b.tags.z!=0u){
+  if(fast){
+   let row=rows[i];let start=row>>16u;
+   for(var j=0u;j<countOneBits(row&65535u);j++){sum+=results[start+j].v;}
+  }else{
+   for(var k=0u;k<u.capsules;k++){sum+=pairAt(i,k).v;}
+  }
  }
- if(lane==0u){applyLimb(i,sum);}
+ return sum;
+}
+@compute @workgroup_size(256) fn limbContact(@builtin(local_invocation_index) lane:u32){
+ if(lane<min(u.capsules,16u)){
+  let e=fitData[8u+lane];let a=src[u32(e.x)].p.xyz;let b=src[u32(e.y)].p.xyz;
+  limitsLo[lane]=min(a,b)-vec3f(e.z);limitsHi[lane]=max(a,b)+vec3f(e.z);
+ }
+ workgroupBarrier();
+ if(u.capsules<=16u){
+  for(var i=lane;i<u.n;i+=256u){queueVoxel(i);}
+ }
+ workgroupBarrier();
+ let count=atomicLoad(&queued);
+ let fast=u.capsules<=16u && count<=192u;
+ if(fast && lane<count){
+  let job=jobs[lane];let i=job>>4u;let k=job&15u;
+  let hit=pairAt(i,k);
+  results[lane]=hit;
+  if(hit.v.w>0.0){atomicOr(&positive[k*16u+i/32u],1u<<(i%32u));}
+ }
+ workgroupBarrier();
+ // Overflow evaluates the full reference for all receivers. No truncated
+ // queue or order-dependent floating point atomics enter the trajectory.
+ for(var i=lane;i<u.n;i+=256u){
+  var b=src[i];
+  if(b.tags.x!=0u){
+   let sum=limbSum(i,fast);
+   b.p=vec4f(b.p.xyz+sum.xyz/max(1.0,sum.w*.75),b.p.w);bounds(&b);
+  }
+  dst[i]=b;
+ }
 }
 @compute @workgroup_size(64) fn finish(@builtin(global_invocation_id) gid:vec3u){
  let i=gid.x;if(i>=u.n){return;}var b=src[i];if(b.tags.x==0u){dst[i]=b;return;}bounds(&b);
@@ -589,7 +611,7 @@ function readFour(view, j) {
   return [view[j], view[j + 1], view[j + 2], view[j + 3]];
 }
 
-export async function connect(timestamps = false) {
+export async function requestSceneDevice(timestamps = false) {
   if (!globalThis.navigator?.gpu) throw Error("WebGPU is unavailable in this browser");
   const adapter = await navigator.gpu.requestAdapter({ powerPreference: "high-performance" });
   if (!adapter) throw Error("No WebGPU adapter");
@@ -606,6 +628,11 @@ export async function connect(timestamps = false) {
       ? { requiredFeatures: ["timestamp-query"] }
       : undefined,
   );
+  return { device, details };
+}
+
+export async function connect(timestamps = false) {
+  const { device, details } = await requestSceneDevice(timestamps);
   try {
     const module = device.createShaderModule({ code: WGSL });
     const compilation = await module.getCompilationInfo();
@@ -689,6 +716,7 @@ export class GPUCrash {
     this.index = 0;
     this.ticks = 0;
     this.dispatches = 0;
+    this.workgroups = 0;
     const d = conn.device;
     const buf = (size, usage) => {
       const b = d.createBuffer({ size, usage });
@@ -716,7 +744,6 @@ export class GPUCrash {
     });
     this.endpointBase = this.n * this.stride + 3 + coreSlots.length;
     this.endpointStride = Math.max(2, ...receivers.map((row) => row.length));
-    this.limbGroups = Math.ceil(this.n / 4) + receivers.length;
     const adjacent = new Uint32Array(this.endpointBase + this.endpointStride * receivers.length);
     adjacent.set([coreSlots.length, ...coreSlots, receivers.length], this.n * this.stride + 1);
     receivers.forEach((row, i) => adjacent.set(row, this.endpointBase + i * this.endpointStride));
@@ -924,7 +951,9 @@ export class GPUCrash {
           // The layered dummy projection writes the current buffer in place.
           const binding = entry === "projectDummy" ? 1 - this.index : this.index;
           pass.setBindGroup(0, this.groups[binding]);
-          pass.dispatchWorkgroups(entry === "limbContact" ? this.limbGroups : Math.ceil(n / 64));
+          const groups = entry === "limbContact" ? 1 : Math.ceil(n / 64);
+          pass.dispatchWorkgroups(groups);
+          this.workgroups += groups;
           this.dispatches++;
           if (flip) this.index = 1 - this.index;
         };

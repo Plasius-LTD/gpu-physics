@@ -1,6 +1,7 @@
 import {
   openPhysicsScene,
   benchmarkPhysicsScene,
+  benchmarkVoxelIslands,
   verifyPhysicsScenes,
   STEP,
   type Vec3,
@@ -23,6 +24,8 @@ async function review() {
   } finally {
     chamber.dispose();
   }
+  const scaled = await benchmarkVoxelIslands({cells: 256, loadedFraction: 0.25});
+  console.log(scaled.work.refinedCellTicks);
   const report = await benchmarkPhysicsScene("closed", {
     onProgress: (s) => console.log(s.mode, s.frame),
   });

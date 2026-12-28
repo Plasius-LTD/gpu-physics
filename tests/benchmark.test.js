@@ -56,11 +56,7 @@ function fixture({ freeze = false, mismatch = false } = {}) {
           if (probe.resident && !probe.final) return [];
           stats.reads++;
           probe.mapped = performance.now();
-          if (probe.final)
-            probe.bytes = Uint8Array.of(
-              frame,
-              mismatch && probe.resident ? 1 : 0,
-            );
+          if (probe.final) probe.bytes = Uint8Array.of(frame, mismatch && probe.resident ? 1 : 0);
           return [
             {
               dispatches: frame,
@@ -83,9 +79,7 @@ function fixture({ freeze = false, mismatch = false } = {}) {
 test("two independent measured runs, warmups, zero per-frame resident maps and paired contacts", async () => {
   const { conn, spec, stats } = fixture();
   const progress = [];
-  const result = await runBenchmark("closed", conn, spec, (s) =>
-    progress.push(s),
-  );
+  const result = await runBenchmark("closed", conn, spec, (s) => progress.push(s));
   assert.equal(result.software, true);
   assert.equal(result.timestampQuery, false);
   assert.equal(result.stateMatch, true);
@@ -103,9 +97,7 @@ test("two independent measured runs, warmups, zero per-frame resident maps and p
       (s) => s.mapMs === 0 && s.decodeAuditMs === 0 && s.contacts === 1,
     ),
   );
-  assert.ok(
-    result.readback.samples.every((s) => s.perTickMs === s.totalMs / 2),
-  );
+  assert.ok(result.readback.samples.every((s) => s.perTickMs === s.totalMs / 2));
 });
 test("frozen and mismatched runs never return a qualification", async () => {
   for (const [options, error] of [
@@ -153,9 +145,7 @@ test("timestamps use one deferred resolve and release query resources", async (t
     async mapAsync() {},
     unmap() {},
     getMappedRange() {
-      return BigUint64Array.from({ length: size / 8 }, (_, i) =>
-        BigInt(i * 500000),
-      ).buffer;
+      return BigUint64Array.from({ length: size / 8 }, (_, i) => BigInt(i * 500000)).buffer;
     },
   });
   device.createCommandEncoder = () => ({
@@ -174,4 +164,41 @@ test("timestamps use one deferred resolve and release query resources", async (t
   assert.equal(result.readback.summary.gpuMs.max, 0.5);
   assert.equal(destroyed, 3);
   assert.equal(resolves, 1);
+});
+
+test("island benchmark bounds the scale and exposes a full-work reference", async () => {
+  const { benchmarkVoxelIslands } = await import("../src/scenes.js");
+  for (const input of [
+    { cells: 63 },
+    { cells: 65 },
+    { cells: 8192 },
+    { loadedFraction: -1 },
+    { loadedFraction: NaN },
+    { reference: 1 },
+  ]) {
+    await assert.rejects(benchmarkVoxelIslands(input), RangeError);
+  }
+});
+
+test("a balanced compression must register two local loads even at zero translation error", async () => {
+  const { inspectBars } = await import("../src/scenes/islands.js");
+  const raw = new Float32Array(80);
+  raw[0] = raw[40] = 10 / 1024;
+  raw[1] = raw[41] = 10;
+  raw[2] = 0.01;
+  raw[3] = 2;
+  raw[4] = 0.02;
+  raw[8] = 0.01;
+  raw[38] = -0.01;
+  assert.throws(() => inspectBars(raw, 10, 2, 1, false), /opposing/);
+  raw[6] = raw[7] = 2;
+  const report = inspectBars(raw, 10, 2, 1, false);
+  assert.equal(report.contacts, 4);
+  assert.equal(report.workgroups, 12);
+  assert.equal(report.refinedCellTicks, 32);
+  assert.equal(report.bondProjections, 480);
+  raw[48] = 0.01;
+  assert.throws(() => inspectBars(raw, 10, 2, 1, false), /Unloaded/);
+  raw[48] = NaN;
+  assert.throws(() => inspectBars(raw, 10, 2, 1, false), /Invalid/);
 });

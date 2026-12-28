@@ -249,6 +249,8 @@ export interface BenchmarkMode {
   withinBudget: boolean;
 }
 export interface SceneBenchmark {
+  /** C5 counts for one full measured trajectory without warmups. */
+  submitted?: {dispatches:number; workgroups:number; bodySlots:number; bonds:number; capsules:number};
   id: SceneId;
   adapter: AdapterDetails;
   /** False means software rendering was not identified. Hardware is unverified. */
@@ -266,3 +268,34 @@ export function benchmarkPhysicsScene(
   id: SceneId,
   options?: { onProgress?: (progress: BenchmarkProgress) => void },
 ): Promise<SceneBenchmark>;
+
+/** Isolated axial bar benchmark. It does not replace the crash benchmark. */
+export interface IslandBenchmark extends Omit<SceneBenchmark,"id"|"submitted"> {
+  id: "islands";
+  cells: number;
+  islands: number;
+  loadedIslands: number;
+  stateSha256: string;
+  reference: boolean;
+  work: {
+    ticks: number;
+    translation: number;
+    contacts: number;
+    peakStrain: number;
+    maxImbalance: number;
+    solves: number;
+    dispatches: number;
+    workgroups: number;
+    refinedCellTicks: number;
+    bondProjections: number;
+  };
+}
+export function benchmarkVoxelIslands(options?: {
+  /** 64 to 4096, in multiples of 16. Defaults to 256. */
+  cells?: number;
+  /** Fraction with opposing platens rounded to nearest whole bar. */
+  loadedFraction?: number;
+  /** Refine every island on every tick for comparison. */
+  reference?: boolean;
+  onProgress?: (progress:BenchmarkProgress)=>void;
+}):Promise<IslandBenchmark>;

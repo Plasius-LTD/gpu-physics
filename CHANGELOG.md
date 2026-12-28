@@ -8,6 +8,8 @@
 
 ## [Unreleased]
 
+- Queue limb pairs once per iteration with dense fallback. Add a GPU island benchmark for translation and opposing loads (#48).
+
 - Reuse per-tick GPU body-contact candidates with a per-projection movement guard and ordered fallback (#48).
 
 - Fuse disjoint C5 constraint workgroups while retaining separate global contact passes and a topology fallback (#48).
