@@ -466,7 +466,7 @@ export interface CabinRecording {
 /** Independent 60 Hz capture. baseline restores P. Pass mode wall to isolate the Q child impulse. */
 export function captureC5Cabin(options?:{split?:boolean;reference?:boolean;profile?:boolean;unconstrained?:boolean;mode?:CabinMode}):Promise<CabinRecording>;
 
-export type CabinMode="baseline"|"wall"|"prune"|"flight"|"q-ground"|"q"|"fused"|"partitioned"|"fused-wall";
+export type CabinMode="baseline"|"wall"|"prune"|"flight"|"q-ground"|"q"|"fused"|"partitioned"|"fused-wall"|"grid"|"grid-fused";
 export interface CabinComparison {
  split:boolean;
  compared:number;
@@ -492,4 +492,11 @@ export function diagnoseC5Fragments(options?:{mode?:"baseline"|"wall";reference?
  mode:"baseline"|"wall";reference:boolean;adapter:AdapterDetails;software:boolean;
  stateSha256:string;trace:C5CabinFrame[];
  control:{parentGap:number;childDepth:number;axialDepth:number;diagonalExtent:number};
+}>;
+
+/** Deliberately mix split-enabled even rows with intact odd rows. */
+export function diagnoseC5Grid(options?:{mode?:"grid"|"grid-fused";replicas?:2|4|8;reference?:boolean}):Promise<{
+ mode:"grid"|"grid-fused";replicas:number;reference:boolean;adapter:AdapterDetails;software:boolean;
+ split:{stateSha256:string;trace:C5CabinFrame[]};
+ intact:{stateSha256:string;trace:C5CabinFrame[]};
 }>;

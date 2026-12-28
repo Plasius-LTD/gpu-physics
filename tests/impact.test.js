@@ -355,3 +355,19 @@ test("symmetric child contacts retain both indices and positive prior clearance"
  assert.deepEqual(event.pairs.map(p=>p.indices),[[0,3],[1,4]]);
  assert.ok(event.pairs.every(p=>p.parentGapAtBirth>0&&p.axis==="x"&&p.kind==="vehicle-child"));
 });
+
+test("grid readback catches foreign writes in either parity without skipping the journal",async()=>{
+ const {gridReadback}=await import("../src/scenes/cabin-grid.js");
+ const bindings=[{size:8},{size:4}];
+ const bytes=new Uint8Array([1,2,3,4,1,2,3,4,5,6,5,6]);
+ const result=gridReadback(bytes,bindings,4,3,2,true);
+ assert.deepEqual(result.map(r=>Array.from(r)),[[1,2,5],[3,4,6]]);
+ assert.throws(()=>gridReadback(bytes,bindings,4,3,2,false),/Replica 1 diverged/);
+ for(const i of [2,3]){
+   const bad=bytes.slice();
+   bad[8+i]++;
+   assert.throws(()=>gridReadback(bad,bindings,4,3,2,true),/diverged at tick 2/);
+ }
+ assert.throws(()=>gridReadback(bytes,[{size:5}],4,3,2,true),/stride/);
+ assert.throws(()=>gridReadback(bytes,[{size:8}],4,3,2,true),/layout/);
+});

@@ -8,6 +8,8 @@
 
 ## [Unreleased]
 
+- Batch coupled cabins on a two-dimensional GPU grid and audit alternating fracture policies for row isolation (#48).
+
 - Trace child overlap at subdivision and later compression without altering solver kernels (#48).
 
 - Add a partitioned C5 exchange experiment, isolated fused wall control and full-cabin batch benchmark (#48).

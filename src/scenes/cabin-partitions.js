@@ -1,6 +1,6 @@
 // Fixed C5 layout. No mutation of the retiring parent while another
 // workgroup still reads its frozen state. Only the next dispatch commits it.
-export const partitions = /* wgsl */ `
+export const partitions = (grid) => /* wgsl */ `
 struct Transfers {
   primary:array<vec4f,256>, secondary:array<vec4f,256>,
   depth:array<vec2f,256>, kick:array<vec4f,242>,
@@ -99,7 +99,7 @@ fn resolveBalls(i:u32){
   }
  }
 }
-@compute @workgroup_size(64) fn exchange(@builtin(workgroup_id) group:vec3u,@builtin(local_invocation_index) lane:u32){
+@compute @workgroup_size(64) fn exchange(@builtin(workgroup_id) group:vec3u,@builtin(local_invocation_index) lane:u32){${grid ? "replica=group.y;" : ""}
  if(group.x==4u){resolveBalls(lane);return;}
  let i=group.x*64u+lane;
  if(i>=u.cells){return;}

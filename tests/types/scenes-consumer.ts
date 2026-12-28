@@ -11,6 +11,7 @@ import {
   captureC5Cabin,
   diagnoseC5Cabin,
   diagnoseC5Fragments,
+  diagnoseC5Grid,
   verifyPhysicsScenes,
   STEP,
   type Vec3,
@@ -43,6 +44,7 @@ async function review() {
   console.log((await captureC5Cabin({profile:true})).frames[1].xyz[0]);
   console.log((await diagnoseC5Cabin({left:"prune",right:"flight",rightReference:false})).first?.field);
   console.log((await diagnoseC5Fragments({mode:"wall"})).birth.age);
+  console.log((await diagnoseC5Grid({replicas:4})).intact.trace[0].children);
   console.log((await benchmarkC5RigidImpact({articulated:true})).trace[0].neckDegrees);
   const scaled = await benchmarkVoxelIslands({cells: 256, loadedFraction: 0.25});
   console.log(scaled.work.refinedCellTicks);

@@ -39,14 +39,14 @@ export function cabinSetup(s, occupant, { split }) {
   };
 }
 
-export function fractureCode({ parent, first, front, split }) {
+export function fractureCode({ parent, first, front, split, grid }) {
   return `
 const parentId=${parent}u;
 const firstChild=${first}u;
 fn breaking()->bool{
  let v=state[parentId].v.x+u.speed;
  let x=${front}+state[parentId].d.x+u.speed*((pose[0].z+state[parentId].v.w)*u.dt);
- return ${split} && v>=5.0 && x+u.dt*v>=u.wall;
+ return ${split}${grid ? " && (u.pad.x & (1u<<replica))!=0u" : ""} && v>=5.0 && x+u.dt*v>=u.wall;
 }
 fn live(i:u32)->bool{
  return (i!=parentId&&i<firstChild)||select(state[i].d.w==0.,state[i].d.w>0.,i>=firstChild);

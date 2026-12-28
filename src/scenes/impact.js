@@ -1,3 +1,4 @@
+import { gridShader, gridReadback } from "./cabin-grid.js";
 import { observeFragments, subdivisionControl } from "./fragment-audit.js";
 import { firstCabinDelta, recordCabin } from "./cabin-replay.js";
 // Opt-in C5 structural impact fixture. Positions are displacements from a
@@ -167,7 +168,16 @@ ${articulated?.cabin ? fractureCode(articulated.cabin) : ""}var<workgroup> activ
 // This fixture has independent shells and one static plane. Common
 // translation is exact until first contact. Sweep the entire next frame
 // and wake the whole connected shell before evaluating any of its bonds.
-@compute @workgroup_size(16) fn classify(@builtin(local_invocation_index) i:u32){
+${
+  articulated?.cabin?.grid
+    ? `@compute @workgroup_size(1) fn classify(@builtin(workgroup_id) group:vec3u){
+ replica=group.y;
+ let end=pose[0].x+f32(u.span);
+ pose[0]=vec4f(end,u.speed*(end*u.dt),0.,end);
+}
+
+`
+    : `@compute @workgroup_size(16) fn classify(@builtin(local_invocation_index) i:u32){
  if(i<u.copies){
   let prev=pose[i];let end=prev.x+f32(u.span);let shift=u.speed*(end*u.dt);
   let wake=${articulated?.cabin ? "true || " : ""}u.full!=0u || prev.w>0.0 || (i<u.loaded && u.front+shift>=u.wall-.00001);
@@ -183,9 +193,10 @@ ${articulated?.cabin ? fractureCode(articulated.cabin) : ""}var<workgroup> activ
  }
 }
 
-// Only this kernel mutates bond history. One lane per canonical bond.
+`
+}// Only this kernel mutates bond history. One lane per canonical bond.
 // No endpoint can update until all forces in this dispatch are frozen.
-@compute @workgroup_size(64) fn evaluate(@builtin(global_invocation_id) gid:vec3u${articulated?.cabin?.partitioned ? ",@builtin(workgroup_id) group:vec3u" : ""}){${
+@compute @workgroup_size(64) fn evaluate(@builtin(global_invocation_id) gid:vec3u${articulated?.cabin?.partitioned ? ",@builtin(workgroup_id) group:vec3u" : ""}){${articulated?.cabin?.grid ? "replica=gid.y;" : ""}${
   articulated?.cabin?.partitioned
     ? `
  let groups=(u.edges+63u)/64u;
@@ -193,7 +204,7 @@ ${articulated?.cabin ? fractureCode(articulated.cabin) : ""}var<workgroup> activ
     : ""
 }
  let j=gid.x;if(j>=u.edges){return;}
- let copy=jobs[gid.y];let base=copy*u.cells;let key=copy*u.edges+j;
+ let copy=${articulated?.cabin?.grid ? "0u" : "jobs[gid.y]"};let base=copy*u.cells;let key=copy*u.edges+j;
  let link=bonds[j];let a=base+u32(link.axis.w);let b=base+u32(link.data.w);
  var h=response[key].forceHistory.w;
  var audit=response[key].audit;
@@ -601,6 +612,7 @@ function engine(device, pipe, mesh, copies, loaded, reference, work, trace) {
       GPUBufferUsage;
     const size = impactWords(mesh, copies) * 4;
     const replicas = mesh.replicas ?? 1;
+    const rows = mesh.grid ? replicas : 1;
     const originalN = mesh.balls && !mesh.journal;
     const snapshotSize = mesh.fragments ? mesh.cells.length * 128 + 8 : 0;
     const staging = buffer(
@@ -618,7 +630,7 @@ function engine(device, pipe, mesh, copies, loaded, reference, work, trace) {
       0,
       copies,
       subdivisions * 2,
-      0,
+      mesh.mixed ? 85 : 255,
       0,
     ]);
     new Float32Array(params.buffer).set(
@@ -642,29 +654,42 @@ function engine(device, pipe, mesh, copies, loaded, reference, work, trace) {
     // state, including contact journals and indirect commands, is disjoint.
     function createIsland() {
       const state = buffer(
-        copies * mesh.cells.length * stride * 4,
+        rows * copies * mesh.cells.length * stride * 4,
         STORAGE | COPY_SRC,
       );
-      const response = buffer(copies * mesh.edges * 32, STORAGE | COPY_SRC);
-      const pose = buffer(copies * 16, STORAGE | COPY_SRC);
-      const jobs = buffer(copies * 4, STORAGE);
-      const commands = buffer(mesh.balls ? 36 : 24, STORAGE | INDIRECT);
+      const response = buffer(
+        rows * copies * mesh.edges * 32,
+        STORAGE | COPY_SRC,
+      );
+      const pose = buffer(rows * copies * 16, STORAGE | COPY_SRC);
+      const jobs = mesh.grid ? null : buffer(copies * 4, STORAGE);
+      const commands = mesh.grid
+        ? null
+        : buffer(mesh.balls ? 36 : 24, STORAGE | INDIRECT);
       const resources = [state, response, ...shared, pose, jobs, commands];
       const read = [state, response, pose];
       if (mesh.balls) {
         const balls = buffer(
-          mesh.balls.byteLength,
+          rows * mesh.balls.byteLength,
           STORAGE | COPY_SRC | COPY_DST,
-          mesh.balls,
+          rows === 1
+            ? mesh.balls
+            : Float32Array.from(
+                { length: rows * mesh.balls.length },
+                (_, i) => mesh.balls[i % mesh.balls.length],
+              ),
         );
         resources.push(
           balls,
-          buffer(mesh.partitioned ? 16384 : mesh.cells.length * 16, STORAGE),
+          buffer(
+            mesh.partitioned ? rows * 16384 : mesh.cells.length * 16,
+            STORAGE,
+          ),
         );
         read.push(balls);
         if (mesh.journal) {
           const journal = buffer(
-            (mesh.rig?.cabin ? 248 : 192) * 4,
+            rows * (mesh.rig?.cabin ? 248 : 192) * 4,
             STORAGE | COPY_SRC,
           );
           resources.push(journal);
@@ -674,13 +699,13 @@ function engine(device, pipe, mesh, copies, loaded, reference, work, trace) {
         }
       }
       const groups = [
-        [5, 6, 7, 8],
+        mesh.grid ? [5, 6] : [5, 6, 7, 8],
         [
           0,
           1,
           3,
           5,
-          7,
+          ...(mesh.grid ? [] : [7]),
           ...(mesh.partitioned
             ? [2, 6, 9, 10]
             : mesh.sparse
@@ -723,7 +748,10 @@ function engine(device, pipe, mesh, copies, loaded, reference, work, trace) {
       );
       return { read, groups, commands };
     }
-    const islands = Array.from({ length: replicas }, createIsland);
+    const islands = Array.from(
+      { length: mesh.grid ? 1 : replicas },
+      createIsland,
+    );
     const { read, groups, commands } = islands[0];
     function copy(enc) {
       let offset = 0;
@@ -762,7 +790,7 @@ function engine(device, pipe, mesh, copies, loaded, reference, work, trace) {
           pass.setPipeline(pipe[0]);
           for (const island of islands) {
             pass.setBindGroup(0, island.groups[0]);
-            pass.dispatchWorkgroups(1);
+            pass.dispatchWorkgroups(1, rows);
           }
           // When the fixture has no platen at all only the carrier can
           // advance. Otherwise GPU-written counts compact the active shells.
@@ -775,8 +803,11 @@ function engine(device, pipe, mesh, copies, loaded, reference, work, trace) {
               pass.setPipeline(pipe[1]);
               for (const island of islands) {
                 pass.setBindGroup(0, island.groups[1]);
-                if (mesh.partitioned)
-                  pass.dispatchWorkgroups(Math.ceil(mesh.edges / 64) + 4);
+                if (mesh.grid || mesh.partitioned)
+                  pass.dispatchWorkgroups(
+                    Math.ceil(mesh.edges / 64) + (mesh.partitioned ? 4 : 0),
+                    rows,
+                  );
                 else pass.dispatchWorkgroupsIndirect(island.commands, 0);
               }
               if (mesh.balls) {
@@ -791,7 +822,8 @@ function engine(device, pipe, mesh, copies, loaded, reference, work, trace) {
                 pass.setPipeline(pipe[3]);
                 for (const island of islands) {
                   pass.setBindGroup(0, island.groups[3]);
-                  if (mesh.partitioned) pass.dispatchWorkgroups(5);
+                  if (mesh.grid || mesh.partitioned)
+                    pass.dispatchWorkgroups(mesh.partitioned ? 5 : 1, rows);
                   else pass.dispatchWorkgroupsIndirect(island.commands, 24);
                 }
               }
@@ -855,7 +887,18 @@ function engine(device, pipe, mesh, copies, loaded, reference, work, trace) {
         } finally {
           staging.unmap();
         }
-        if (replicas > 1) {
+        if (mesh.grid && replicas > 1) {
+          const [even, odd] = gridReadback(
+            bytes,
+            read,
+            replicas,
+            size,
+            ticks,
+            mesh.mixed,
+          );
+          if (odd) mesh.mixed(odd, mesh, ticks);
+          bytes = even;
+        } else if (replicas > 1) {
           const first = bytes.subarray(0, size);
           for (let j = 1; j < replicas; j++) {
             const copy = bytes.subarray(j * size, (j + 1) * size);
@@ -959,6 +1002,8 @@ function cabinOptions(split, mode) {
       "q-ground",
       "fused",
       "partitioned",
+      "grid",
+      "grid-fused",
       "fused-wall",
     ].includes(mode)
   )
@@ -975,7 +1020,10 @@ export async function benchmarkC5Cabin({
   if (typeof split !== "boolean") throw new RangeError("Invalid subdivision");
   if (
     ![1, 2, 4, 8].includes(replicas) ||
-    (replicas > 1 && !["fused", "partitioned", "fused-wall"].includes(mode))
+    (replicas > 1 &&
+      !["fused", "partitioned", "fused-wall", "grid", "grid-fused"].includes(
+        mode,
+      ))
   )
     throw new RangeError("Invalid cabin scale");
   return runImpact({ reference, onProgress }, false, false, true, {
@@ -1017,12 +1065,17 @@ async function runImpact(
         "q-ground",
         "fused-wall",
       ].includes(coupled.mode);
+      mesh.grid = mesh.rig.cabin.grid = ["grid", "grid-fused"].includes(
+        coupled.mode,
+      );
+      mesh.mixed = recording?.mixed;
       mesh.partitioned = mesh.rig.cabin.partitioned =
-        coupled.mode === "partitioned";
+        coupled.mode === "partitioned" || coupled.mode === "grid";
       if (mesh.partitioned && mesh.cells.length !== 242)
         throw Error("Unexpected contact partition size");
       mesh.fused = mesh.rig.cabin.fused =
         mesh.partitioned ||
+        mesh.grid ||
         coupled.mode === "fused" ||
         coupled.mode === "fused-wall";
       mesh.fragments = recording?.fragments;
@@ -1047,8 +1100,9 @@ async function runImpact(
   const conn = await requestSceneDevice(true);
   try {
     const device = conn.device,
+      code = shader(mesh.balls, legacyDiagnostic, mesh.rig),
       module = device.createShaderModule({
-        code: shader(mesh.balls, legacyDiagnostic, mesh.rig),
+        code: mesh.grid ? gridShader(code, mesh) : code,
       });
     const errors = (await module.getCompilationInfo()).messages.filter(
       (m) => m.type === "error",
@@ -1150,7 +1204,7 @@ async function runImpact(
               slots: (mesh.cells.length + 2) * mesh.replicas,
               bonds: mesh.edges * mesh.replicas,
               capsules: mesh.rig.cabin.capsules.length * mesh.replicas,
-              dispatches: work.dispatches * mesh.replicas,
+              dispatches: work.dispatches * (mesh.grid ? 1 : mesh.replicas),
               workgroups: work.workgroups * mesh.replicas,
               replicaMatch: true,
             },
@@ -1384,5 +1438,69 @@ export async function diagnoseC5Fragments({
     software: capture.software,
     stateSha256: capture.stateSha256,
     trace: capture.frames.slice(1).map((f) => f.row),
+  };
+}
+
+// Give neighbouring rows deliberately different topology. Compare like
+// rows at every readback and independently audit both parity witnesses.
+export async function diagnoseC5Grid({
+  mode = "grid",
+  replicas = 2,
+  reference = false,
+} = {}) {
+  if (!["grid", "grid-fused"].includes(mode) || ![2, 4, 8].includes(replicas))
+    throw new RangeError("Invalid isolation grid");
+  const intact = [],
+    ledger = { sum: new Float64Array(6) };
+  let final, layout;
+  const mixed = (bytes, mesh, ticks) => {
+    layout ??= {
+      ...mesh,
+      rig: { ...mesh.rig, cabin: { ...mesh.rig.cabin, split: false } },
+    };
+    const row = auditImpact(
+      new Float32Array(bytes.buffer),
+      layout,
+      ticks,
+      1,
+      1,
+      reference,
+      ledger,
+    );
+    if (
+      row.children ||
+      row.childHits ||
+      row.childWallHits ||
+      row.releaseSubstep
+    )
+      throw Error("Cross-row split at tick " + ticks);
+    intact.push(row);
+    final = bytes;
+  };
+  const even = await runImpact(
+    { reference },
+    false,
+    false,
+    true,
+    { split: true, mode, replicas },
+    { profile: false, mixed },
+  );
+  const split = even.frames.slice(1).map((f) => f.row);
+  const digest = await physicalHash(final, layout, 1);
+  if (
+    split.length !== 240 ||
+    intact.length !== 240 ||
+    split.at(-1).children !== 8 ||
+    digest === even.stateSha256
+  )
+    throw Error("Missing independent topology");
+  return {
+    mode,
+    replicas,
+    reference,
+    adapter: even.adapter,
+    software: even.software,
+    split: { stateSha256: even.stateSha256, trace: split },
+    intact: { stateSha256: digest, trace: intact },
   };
 }

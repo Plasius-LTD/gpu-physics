@@ -148,10 +148,10 @@ fn roll(old:Ball,total:vec4f,pair:vec4f,${
 
 ${rig ? neckShader(rig) : ""}${rig?.cabin ? contactShader(rig.cabin) : ""}${
   rig?.cabin?.partitioned
-    ? partitions
+    ? partitions(rig.cabin.grid)
     : `// One frozen read per endpoint, then reduce only the impulses on each sphere.
 // A single 256-lane group owns the complete independent shell.
-@compute @workgroup_size(256) fn exchange(@builtin(local_invocation_index) i:u32){
+@compute @workgroup_size(256) fn exchange(@builtin(local_invocation_index) i:u32${rig?.cabin?.grid ? ",@builtin(workgroup_id) group:vec3u" : ""}){${rig?.cabin?.grid ? "replica=group.y;" : ""}
 ${rig?.cabin ? releaseShader(rig.cabin) : ""} let a=balls[0];let b=balls[1];
  var ca=vec4f(0);var cb=vec4f(0);
 ${rig?.cabin ? " if(i<u.cells){kick[i]=vec4f(0);}" : ""} if(i<u.cells${rig?.cabin ? "&&live(i)" : ""}){

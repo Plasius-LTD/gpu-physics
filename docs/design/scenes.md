@@ -796,3 +796,26 @@ extent stays at 115 mm. A measured birth overlap with positive parent
 clearance merits a separate proxy-shape investigation. A later peak with
 zero support clearance instead tests constrained resolution. Never shrink
 children or suppress real contact to make those observations disappear.
+
+### U · Two-dimensional cabin dispatch
+
+Use 1, 2, 4 or 8 independent complete cabins. For each displayed frame
+the grid classifies once and runs 32 evaluate/advance pairs across all
+rows. The x dimension covers local workgroups, y selects the cabin.
+The partitioned grid uses 21 groups then 5 per row per substep. The
+fused control uses 17 then 1. Over 240 displayed frames expect 15,600
+dispatches with 199,920 or 138,480 workgroups per cabin respectively.
+The serial batch controls encode 15,600 dispatches per cabin. Changing
+the grid does not reduce the number of physical projections or allow
+interactions between replicas.
+
+Compare partitioned vs grid and fused vs grid-fused using
+`diagnoseC5Cabin` with `rightReference:false`, then compare each grid
+against its exhaustive mode. Require 240 exact comparisons for both
+fracture settings. In `diagnoseC5Grid` even rows may fracture and odd
+rows retain the parent. Compare each parity's trace and digest to its
+isolated run. The mapped path compares repeated rows within each
+parity every frame. Time ordinary batches separately on a nonfallback
+adapter with timestamp queries. Repeat in reverse order and report
+whole-batch median and p95 for GPU and wall separately. Keep p95
+below 5 ms for two fixed ticks as a pending single-cabin target.

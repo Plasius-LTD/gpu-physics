@@ -426,3 +426,9 @@ For subdivision diagnostics, call `diagnoseC5Fragments()` on P and
 trace against the corresponding uninstrumented recording. Inspect
 `birth` and `records.at(-1)` for the first and deepest child contacts.
 Do not use the extra readback passes for performance measurements.
+
+For a single dispatch grid across independent cabins use
+`benchmarkC5Cabin({mode:"grid",replicas:4})` or the fused control
+`mode:"grid-fused"`. Check `batch.replicaMatch` and `stateMatch`.
+Run `diagnoseC5Grid({replicas:4})` separately to test alternating split
+and intact rows against single-cabin results on the same device.

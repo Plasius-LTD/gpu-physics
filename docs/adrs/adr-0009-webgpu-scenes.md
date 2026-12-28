@@ -128,3 +128,13 @@ and sphere groups. An independent fused-wall mode keeps physical-law
 changes separate from scheduling. Scale the complete workload by repeating
 disjoint writable state under one submission and check raw agreement at
 each mapped frame. Do not infer single-scene latency from throughput.
+
+### Independent cabin batches (#48)
+
+Index mutable storage by workgroup y for opt-in grid schedules. Share
+immutable geometry and parameters. Keep transfer scratch, pose, bond
+history, cells, dynamic bodies and torque journals separate per row.
+One shared command stream preserves substep boundaries. The mapped
+audit unpacks storage by binding and checks replicas including a
+mixed-fracture control. This trades linear device memory for a fixed
+dispatch count. Keep serial schedules as controls and P as default.

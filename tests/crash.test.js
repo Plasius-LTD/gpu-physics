@@ -91,7 +91,8 @@ function noOpDevice(t, markers = false) {
     setBindGroup(_, group) {
       calls.bindings.push([this.entry, group]);
     },
-    dispatchWorkgroups(n) {
+    dispatchWorkgroups(n,y=1) {
+      (calls.grid??=[]).push([this.entry?.name,n,y]);
       calls.groups.push([this.entry, n]);
       dispatches++;
     },
@@ -564,4 +565,30 @@ test("fragment observation rejects unsupported schedules and no-op dispatch",asy
  await assert.rejects(diagnoseC5Fragments({mode:"partitioned"}),/Invalid fragment schedule/);
  await assert.rejects(diagnoseC5Fragments(),/clock/);
  assert.ok(buffers.length&&buffers.every(b=>b.destroyed));
+});
+
+test("grid dispatch count is constant across all supported cabin counts",async t=>{
+ const {benchmarkC5Cabin}=await import("../src/scenes.js");
+ const {device,calls,buffers}=noOpDevice(t);
+ device.queue.onSubmittedWorkDone=async()=>{};
+ device.createComputePipelineAsync=async({compute})=>({name:compute.entryPoint,getBindGroupLayout(){}});
+ for(const mode of ["grid","grid-fused"])for(const replicas of [1,2,4,8]){
+  calls.grid=[];
+  await assert.rejects(benchmarkC5Cabin({mode,replicas}),/clock/);
+  assert.equal(calls.grid.length,650);
+  assert.deepEqual(calls.grid.slice(0,3),[
+   ["classify",1,replicas],["evaluate",mode==="grid"?21:17,replicas],["exchange",mode==="grid"?5:1,replicas]]);
+ }
+ assert.ok(buffers.every(b=>b.destroyed));
+});
+
+test("alternating grid rejects incomplete rows and a suppressed clock",async t=>{
+ const {diagnoseC5Grid}=await import("../src/scenes.js");
+ const {device,buffers}=noOpDevice(t);
+ device.queue.onSubmittedWorkDone=async()=>{};
+ device.createComputePipelineAsync=async({compute})=>({name:compute.entryPoint,getBindGroupLayout(){}});
+ await assert.rejects(diagnoseC5Grid({replicas:1}),/Invalid isolation/);
+ await assert.rejects(diagnoseC5Grid({mode:"partitioned"}),/Invalid isolation/);
+ await assert.rejects(diagnoseC5Grid({replicas:4}),/clock/);
+ assert.ok(buffers.every(b=>b.destroyed));
 });
