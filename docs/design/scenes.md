@@ -850,3 +850,41 @@ Require matching same-device P physical fields and digest at all sizes.
 Measure 1, 2, 4, 8, 16, 32, 64 and reverse. Keep the 5 ms single-car
 wall p95 target independent of batch throughput. Each clock-folded
 batch now issues 64 dispatches per frame with 576 groups per cabin.
+
+### W · Release geometry and supported response
+
+These are separate physical experiments. Existing schedules retain their
+original arithmetic. Use diagnoseC5Fragments with baseline, octants,
+support and combined. For each new law compare its grid-prefixed mode
+against the same law in the separate exchange/advance schedule. Check
+selective versus exhaustive and compare intact runs to intact P.
+
+**Release.** A vehicle voxel sees a sphere of radius 115 mm before release.
+The eight original 57.5 mm proxies touch at their axes and protrude on the
+diagonal. For shell vs child only, the octants experiment uses the exact
+eight orthant intersections of that parent sphere. In the child cube,
+project the shell centre onto the positive orthant in signed coordinates,
+then clamp the projection to the parent radius. The original child box
+is a conservative broad phase. At release the union equals the sphere.
+The same shapes translate independently afterward. Tests cover clearance,
+tangency and penetration at faces, edges, corners and oblique points.
+The audit compares every vehicle clearance at release against the original
+sphere and rejects outward jumps over one micrometre.
+
+**Support.** For a shell impulse into a child within 20 micrometres of
+the floor or platen, the blocked axes of the impulse cannot contribute
+to the child's separating speed. Use the sum of shell inverse mass and
+the squared free normal length divided by child mass. The existing
+wall-control bias limit of 3 m/s and 0.7 relaxation remain. This removes
+the previous lower bound of 35% of free inverse mass. Apply the impulse
+to both bodies. The unilateral floor and wall integration still accounts
+for external momentum. Track original pair IDs 34 and 283 on every
+substep after release, even if another pair becomes the deepest contact.
+
+**Limits.** The vehicle contact surface is the only geometry changed.
+Child-child, limb, sphere and rendering proxies remain spherical. The
+axis-aligned children have translational motion without per-child angular
+inertia. This is a translational contact approximation. A changed contact
+sequence can change the path. Report the new deepest pair, release error,
+mass, momentum, energy, rig and transfer audits and avoid claiming full
+physical validity from the original coarse bound.

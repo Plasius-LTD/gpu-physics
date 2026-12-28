@@ -146,3 +146,11 @@ clock, sphere scheduling and spatial contact selection under separate
 mode names. Reuse the existing stage capture for compact diagnostics
 without adding a second simulation or a timing pass to the acceptance
 benchmark. Uncertain internal stress remains fully active.
+
+### Fragment experiments (#48)
+
+Keep all existing scheduling controls available. Separate contact
+geometry from the support response. Evaluate both inside the package
+GPU solver and independently reconstruct the birth clearance and
+tracked-pair depth from diagnostic GPU snapshots. Test new laws against
+the matching grid and exhaustive schedules before physical comparison.

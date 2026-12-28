@@ -8,6 +8,8 @@
 
 ## [Unreleased]
 
+- Separate release-surface and supported-child contact experiments, report pinned-pair and first direct-contact evidence (#48).
+
 - Isolate cabin contact bins, rolling-body updates and clock scheduling, add compact stage profiles and extend grid scaling to 64 cabins (#48).
 
 - Batch coupled cabins on a two-dimensional GPU grid and audit alternating fracture policies for row isolation (#48).

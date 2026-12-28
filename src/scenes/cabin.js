@@ -1,3 +1,4 @@
+import { octantContact, supportedImpulse } from "./fragment-contact.js";
 // Opt-in extension of the supported seat benchmark. Never alter its source scene.
 export function cabinSetup(s, occupant, { split }) {
   const target = s.subdivision[5],
@@ -90,6 +91,8 @@ export function contactShader({
   unconstrained,
   sparse,
   masked,
+  octants,
+  supported,
   partitioned,
 }) {
   const target = partitioned ? "transfer." : "";
@@ -149,18 +152,24 @@ fn pointContact(i:u32,a:u32,b:u32,r:f32,kind:u32)->vec3f{
  if(u.full==0u && (any(x<min(p,q)-vec3f(extent+.00001))||any(x>max(p,q)+vec3f(extent+.00001)))){return vec3f(0);}
  let line=q-p;let t=clamp(dot(x-p,line)/max(1e-8,dot(line,line)),0.,1.);
  if(kind==1u&&(t<=0.||t>=1.)){return vec3f(0);}
- let delta=p+t*line-x;
+${
+  octants
+    ? octantContact
+    : ` let delta=p+t*line-x;
  if(dot(delta,delta)>=extent*extent){return vec3f(0);}
  let dist=length(delta);let n=delta/max(dist,1e-7);
  let depth=extent-dist;
- atomicMax(&${target}counts[3u+kind],bitcast<u32>(depth));
+`
+} atomicMax(&${target}counts[3u+kind],bitcast<u32>(depth));
  let v=mix(state[${index("a")}].v.xyz,state[${index("b")}].v.xyz,t)-state[${index("i")}].v.xyz;
  let inv=1./nodes[i].y+(1.-t)*(1.-t)/nodes[a].y+t*t/nodes[b].y;
 ${
-  unconstrained && !sparse
-    ? ` let j=.7*max(0.,select(.18,.35,kind==2u)*depth/u.dt-dot(v,n))/inv;
+  supported
+    ? supportedImpulse
+    : unconstrained && !sparse
+      ? ` let j=.7*max(0.,select(.18,.35,kind==2u)*depth/u.dt-dot(v,n))/inv;
 `
-    : ` var j=.7*max(0.,select(.18,.35,kind==2u)*depth/u.dt-dot(v,n))/inv;
+      : ` var j=.7*max(0.,select(.18,.35,kind==2u)*depth/u.dt-dot(v,n))/inv;
  if(${!unconstrained}&&kind==2u&&i<firstChild){
   // A child against the platen cannot absorb another forward impulse.
   // Eliminate only the constrained directions of its inverse mass.

@@ -3,9 +3,19 @@ export function subdivisionControl() {
   const parent = 0.115,
     r = parent / 2,
     d = 0.1875;
+  const probe = Array(3).fill(d / Math.sqrt(3));
+  const octantGap = Math.min(
+    ...Array.from({ length: 8 }, (_, i) => {
+      const c = probe.map((_, k) => ((i >> k) & 1 ? r : -r));
+      return distance(probe, closestOctant(probe, c, r, i)) - r;
+    }),
+  );
+  const childDepth = 2 * r - (d - r * Math.sqrt(3));
   return {
     parentGap: d - parent - r,
-    childDepth: 2 * r - (d - r * Math.sqrt(3)),
+    childDepth,
+    octantGap,
+    supportJump: Math.abs(octantGap - (d - parent - r)),
     axialDepth: Math.max(0, 2 * r - (d - r)),
     diagonalExtent: r * (Math.sqrt(3) + 1),
   };
@@ -18,6 +28,15 @@ function point(mesh, state, i) {
 function distance(a, b) {
   return Math.hypot(...b.map((x, k) => x - a[k]));
 }
+export function closestOctant(point, centre, r, bits) {
+  const sign = centre.map((_, i) => (bits & (1 << i) ? 1 : -1));
+  const origin = centre.map((x, i) => x - r * sign[i]);
+  const positive = point.map((x, i) =>
+    sign[i] * (x - origin[i]) > 0 ? x - origin[i] : 0,
+  );
+  const scale = Math.max(1, Math.hypot(...positive) / (2 * r));
+  return origin.map((x, i) => x + positive[i] / scale);
+}
 function surface(mesh, state, i) {
   const p = point(mesh, state, i),
     r = mesh.cells[i].r;
@@ -25,10 +44,15 @@ function surface(mesh, state, i) {
   return { floorGap: p[1] - r, wallGap: mesh.wall - (p[0] + shift + r) };
 }
 function pair(mesh, state, i, j) {
+  const { octants, first } = mesh.rig.cabin;
+  const clipped = octants && i < first && j >= first;
   const a = point(mesh, state, i),
-    b = point(mesh, state, j),
+    centre = point(mesh, state, j),
+    b = clipped ? closestOctant(a, centre, mesh.cells[j].r, j - first) : centre,
     length = distance(a, b);
-  const gap = length - f(f(mesh.cells[i].r) + f(mesh.cells[j].r));
+  const gap = clipped
+    ? length - f(mesh.cells[i].r)
+    : length - f(f(mesh.cells[i].r) + f(mesh.cells[j].r));
   return {
     depth: Math.max(0, -gap),
     gap,
@@ -36,6 +60,41 @@ function pair(mesh, state, i, j) {
     support: [surface(mesh, state, i), surface(mesh, state, j)],
   };
 }
+// Check every vehicle contact at release, even if there is no penetration.
+// Compare the original spherical support with the eight
+// independently observed child displacements for the released geometry.
+export function birthSurface(mesh, state) {
+  const { parent, first, start, octants } = mesh.rig.cabin;
+  const { cells } = mesh;
+  let jump = 0,
+    nearest = null;
+  for (let i = 0; i < first; i++) {
+    if (i === parent || (i >= start && i < start + 15)) continue;
+
+    const sphereGap = pair(mesh, state, i, parent).gap;
+    let gap = Infinity,
+      index = first;
+    for (let j = first; j < cells.length; j++) {
+      const g = pair(mesh, state, i, j).gap;
+      if (g < gap) {
+        index = j;
+        gap = g;
+      }
+    }
+    const previous = sphereGap;
+    jump = Math.max(jump, previous - gap);
+    if (!nearest || gap < nearest.gap)
+      nearest = {
+        ids: [cells[i].id, cells[index].id],
+        gap,
+        previous,
+        sphereGap,
+      };
+  }
+  if (octants && jump > 1e-6) throw Error("Octant support expanded at release");
+  return { jump, nearest };
+}
+
 // Reconstruct only record-setting events from frozen GPU snapshots.
 // The authoritative witness is the measured per-substep atomic maximum.
 // Preserve ties rather than attributing symmetric contacts arbitrarily.
@@ -52,8 +111,9 @@ export function childWitness(mesh, before, after, step, birth, measured) {
     if (i === parent || (i >= start && i < start + 15)) continue;
     const p = point(mesh, before, i);
     for (let j = Math.max(first, i + 1); j < cells.length; j++) {
-      const depth =
-        cells[i].r + cells[j].r - distance(p, point(mesh, before, j));
+      const depth = mesh.rig.cabin.octants
+        ? pair(mesh, before, i, j).depth
+        : cells[i].r + cells[j].r - distance(p, point(mesh, before, j));
       if (depth > 0) {
         peak = Math.max(peak, depth);
         candidates.push({ i, j, depth });
@@ -94,10 +154,33 @@ export function observeFragments(mesh, samples, final, row) {
     if (step < row.releaseSubstep) continue;
     const offset = j * span,
       depth = samples[offset + size + 1];
-    if (step !== row.releaseSubstep && depth <= report.peak) continue;
+
     const before = samples.subarray(offset, offset + size);
     const after =
       j === 31 ? final : samples.subarray(offset + span, offset + span + size);
+    if (mesh.fragments.probe) {
+      const [i, k] = mesh.fragments.probe;
+      const pre = pair(mesh, before, i, k);
+      if (pre.depth > 0) {
+        const r = report.pinned;
+        r.touches++;
+        if (
+          pre.support[1].wallGap <= 0.00002 &&
+          pre.support[1].floorGap <= 0.00002
+        )
+          r.corner++;
+        if (pre.depth > r.peak) {
+          r.peak = pre.depth;
+          r.witness = {
+            step,
+            age: step - row.releaseSubstep,
+            pre,
+            post: pair(mesh, after, i, k),
+          };
+        }
+      }
+    }
+    if (step !== row.releaseSubstep && depth <= report.peak) continue;
     const event = childWitness(
       mesh,
       before,
@@ -106,7 +189,10 @@ export function observeFragments(mesh, samples, final, row) {
       row.releaseSubstep,
       depth,
     );
-    if (step === row.releaseSubstep) report.birth = event;
+    if (step === row.releaseSubstep) {
+      report.birth = event;
+      report.surface = birthSurface(mesh, before);
+    }
     if (depth > report.peak) {
       report.peak = depth;
       report.records.push(event);

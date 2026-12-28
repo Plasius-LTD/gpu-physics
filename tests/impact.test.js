@@ -391,3 +391,49 @@ test("C5 contact bins cover the full physical support including wheels and relea
   }
  }
 });
+
+test("spherical parent and released children have identical external support",async()=>{
+ const {subdivisionControl}=await import("../src/scenes/fragment-audit.js");
+ const control=subdivisionControl();
+ assert.ok(control.parentGap>0&&control.childDepth>.027);
+ assert.ok(Math.abs(control.octantGap-control.parentGap)<1e-12);
+ assert.ok(control.supportJump<1e-12);
+ const {cells,rig:{cabin:{parent,first}}}=impactMesh(true,{split:true});
+ const p=cells[parent],children=cells.slice(first);
+ assert.equal(children.length,8);
+ for(const k of [0,1,2])assert.ok(Math.abs(children.reduce((v,c)=>v+c.m*(c.p[k]-p.p[k]),0))<1e-12);
+ assert.ok(Math.abs(children.reduce((v,c)=>v+c.m,0)-p.m)<1e-12);
+});
+
+test("release witness rejects a displaced child even when its parent's centre is unchanged",async()=>{
+ const {birthSurface}=await import("../src/scenes/fragment-audit.js");
+ const m=impactMesh(true,{split:true});
+ const {first,parent}=m.rig.cabin;
+ const state=new Float32Array(m.cells.length*32);
+ const legacy=birthSurface(m,state);
+ assert.ok(legacy.jump>0);
+ m.rig.cabin.octants=true;
+ assert.ok(birthSurface(m,state).jump<1e-6);
+ const c=m.cells[first];
+ for(const k of [0,1,2])state[first*32+k]=m.cells[49].p[k]-c.p[k];
+ assert.equal(state[parent*32],0);
+ assert.throws(()=>birthSurface(m,state),/expanded/);
+});
+
+test("octant union preserves shell clearance for axes, edges, diagonal and off-axis points",async()=>{
+ const {closestOctant}=await import("../src/scenes/fragment-audit.js");
+ const r=.0575;
+ for(const axis of [[1,0,0],[0,-1,1],[1,1,1],[-1,-1,-1],[2,-3,7]]){
+   for(const d of [.14,.1725,.1875]){
+     const point=axis.map(v=>v*d/Math.hypot(...axis));
+     let nearest=Infinity;
+     for(let j=0;j<8;j++){
+       const centre=axis.map((_,k)=>j&(1<<k)?r:-r);
+       const q=closestOctant(point,centre,r,j);
+       assert.ok(q.every((v,k)=>Math.abs(v-centre[k])<=r+1e-12));
+       nearest=Math.min(nearest,Math.hypot(...q.map((v,k)=>v-point[k])));
+     }
+     assert.ok(Math.abs(nearest-r-(d-3*r))<1e-12);
+   }
+ }
+});

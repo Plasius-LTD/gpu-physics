@@ -439,3 +439,13 @@ before testing their combination `grid-fast`. This experimental name
 does not imply a speed result. `await profileC5Grid({mode:"grid-fused"})`
 returns a compact 25-frame diagnostic with the 240-frame audit and final
 state digest. Use the ordinary benchmark for the latency decision.
+
+For the experimental response to floor and platen support compare
+`diagnoseC5Fragments({mode:"support"})` with the baseline diagnostic.
+Inspect `birth`, `surface`, `pinned` and the last peak record. Use
+`benchmarkC5Cabin({mode:"grid-support"})` for the matching fused schedule.
+The separate `octants` and `combined` geometry experiments failed the
+secondary-body transfer audit in development. They are diagnostic
+controls only. A rejected fragment diagnostic may attach partial
+`fragmentEvidence` to the thrown error. See the
+[fragment protocol](docs/design/scenes.md#w--release-geometry-and-supported-response).

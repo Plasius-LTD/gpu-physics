@@ -64,3 +64,5 @@ async function review() {
 }
 void review;
 void profileC5Grid({mode:"grid-fast", replicas:32}).then(p=>p.stages.map(s=>s.work));
+void diagnoseC5Fragments({mode:"support"}).then(r=>[r.pinned.peak,r.surface.jump]);
+void benchmarkC5Cabin({mode:"grid-combined",replicas:2});

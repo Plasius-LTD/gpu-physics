@@ -466,13 +466,14 @@ export interface CabinRecording {
 /** Independent 60 Hz capture. baseline restores P. Pass mode wall to isolate the Q child impulse. */
 export function captureC5Cabin(options?:{split?:boolean;reference?:boolean;profile?:boolean;unconstrained?:boolean;mode?:CabinMode}):Promise<CabinRecording>;
 
-export type CabinMode="baseline"|"wall"|"prune"|"flight"|"q-ground"|"q"|"fused"|"partitioned"|"fused-wall"|GridMode;
+export type FragmentLaw="octants"|"support"|"combined";
+export type CabinMode=FragmentLaw|"baseline"|"wall"|"prune"|"flight"|"q-ground"|"q"|"fused"|"partitioned"|"fused-wall"|GridMode;
 export interface CabinComparison {
  split:boolean;
  compared:number;
  exact:boolean;
  first:null|{frame:number;tick:number;region:string;index:number;field:number;left:number;right:number;leftBits:number;rightBits:number};
- runs:Array<{mode:CabinMode;reference:boolean;observed:number;passed:boolean;error?:string;stateSha256?:string;adapter?:AdapterDetails;final?:C5CabinFrame;firstDirect:null|{frame:number;tick:number;hits:number}}>;
+ runs:Array<{mode:CabinMode;reference:boolean;observed:number;passed:boolean;error?:string;stateSha256?:string;adapter?:AdapterDetails;final?:C5CabinFrame;firstDirect:null|{frame:number;tick:number;hits:number;primary:number;candidates:{id:number;material:string;count:number}[]}}>;
 }
 /** A failed audit is returned as passed:false and always prevents exact qualification. */
 export function diagnoseC5Cabin(options?:{split?:boolean;left?:CabinMode;right?:CabinMode;leftReference?:boolean;rightReference?:boolean}):Promise<CabinComparison>;
@@ -487,11 +488,14 @@ export interface C5FragmentWitness {
    pre:C5FragmentGeometry;post:C5FragmentGeometry;parentGapAtBirth:number|null}[];
 }
 /** Diagnostic readback only. Depths and signed clearances are metres. */
-export function diagnoseC5Fragments(options?:{mode?:"baseline"|"wall";reference?:boolean}):Promise<{
+export function diagnoseC5Fragments(options?:{mode?:"baseline"|"wall"|FragmentLaw;reference?:boolean}):Promise<{
  peak:number;records:C5FragmentWitness[];birth:C5FragmentWitness;
- mode:"baseline"|"wall";reference:boolean;adapter:AdapterDetails;software:boolean;
+ surface:{jump:number;nearest:null|{ids:number[];gap:number;previous:number;sphereGap:number}};
+ probe:number[];
+ pinned:{ids:number[];touches:number;corner:number;peak:number;witness:null|{step:number;age:number;pre:C5FragmentGeometry;post:C5FragmentGeometry}};
+ mode:"baseline"|"wall"|FragmentLaw;reference:boolean;adapter:AdapterDetails;software:boolean;
  stateSha256:string;trace:C5CabinFrame[];
- control:{parentGap:number;childDepth:number;axialDepth:number;diagonalExtent:number};
+ control:{octantGap:number;supportJump:number;parentGap:number;childDepth:number;axialDepth:number;diagonalExtent:number};
 }>;
 
 /** Deliberately mix split-enabled even rows with intact odd rows. */
@@ -501,5 +505,5 @@ export function diagnoseC5Grid(options?:{mode?:GridMode;replicas?:2|4|8|16|32|64
  intact:{stateSha256:string;trace:C5CabinFrame[]};
 }>;
 
-export type GridMode="grid"|"grid-fused"|"grid-mask"|"grid-dual"|"grid-clock"|"grid-fast";
+export type GridMode=`grid-${FragmentLaw}`|"grid"|"grid-fused"|"grid-mask"|"grid-dual"|"grid-clock"|"grid-fast";
 export function profileC5Grid(options?:{mode?:GridMode;replicas?:1|2|4|8|16|32|64;split?:boolean;reference?:boolean}):Promise<Pick<CabinRecording,"adapter"|"software"|"reference"|"split"|"stages"|"stateSha256">&{mode:GridMode;replicas:number;trace:C5CabinFrame[]}>;

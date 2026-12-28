@@ -996,7 +996,9 @@ export async function benchmarkC5RigidImpact({
 export async function diagnoseC5GroundTorque({ reference = false } = {}) {
   return runImpact({ reference }, false, true);
 }
+const laws = ["octants", "support", "combined"];
 const gridModes = [
+  ...laws.map((l) => "grid-" + l),
   "grid",
   "grid-fused",
   "grid-clock",
@@ -1017,6 +1019,7 @@ function cabinOptions(split, mode) {
       "q-ground",
       "fused",
       "partitioned",
+      ...laws,
       ...gridModes,
       "fused-wall",
     ].includes(mode)
@@ -1078,6 +1081,9 @@ async function runImpact(
         "fused-wall",
       ].includes(coupled.mode);
       mesh.grid = mesh.rig.cabin.grid = gridModes.includes(coupled.mode);
+      const law = coupled.mode.replace(/^grid-/, "");
+      mesh.rig.cabin.octants = ["octants", "combined"].includes(law);
+      mesh.rig.cabin.supported = ["support", "combined"].includes(law);
       mesh.mixed = recording?.mixed;
       mesh.clock = mesh.rig.cabin.clock = ["grid-clock", "grid-fast"].includes(
         coupled.mode,
@@ -1094,6 +1100,19 @@ async function runImpact(
         coupled.mode === "fused" ||
         coupled.mode === "fused-wall";
       mesh.fragments = recording?.fragments;
+      if (mesh.fragments) {
+        const ids = [34, 283];
+        const probe = ids.map((id) => mesh.cells.findIndex((b) => b.id === id));
+        if (probe.some((i) => i < 0)) throw Error("Missing pinned pair");
+        mesh.fragments.probe = probe;
+        mesh.fragments.pinned = {
+          ids,
+          touches: 0,
+          corner: 0,
+          peak: 0,
+          witness: null,
+        };
+      }
       mesh.replicas = coupled.replicas ?? 1;
       mesh.rig.cabin.mode = coupled.mode;
       mesh.sparse = mesh.rig.cabin.sparse = [
@@ -1411,14 +1430,39 @@ export async function diagnoseC5Cabin({
       firstDirect: null,
       passed: false,
     };
+    let previous;
     const observe = (bytes, mesh) => {
       const frame = ++report.observed,
         n = mesh.cells.length,
         e = mesh.edges;
       const state = normalizeState(bytes.slice(), mesh, 1);
       const hits = state[32 * n + 8 * e + 4 + 32 + 20];
-      if (hits > 0 && !report.firstDirect)
-        report.firstDirect = { frame, tick: frame * 2, hits };
+      if (hits > 0 && !report.firstDirect) {
+        // Padding.y counts sphere impulses on each cell. Only attribute
+        // the cell unambiguously when no primary hit in this interval
+        // could have contributed to that counter.
+        const main = 32 * n + 8 * e + 4 + 20;
+        const primary = state[main] - (previous?.[main] ?? 0);
+        const candidates = [];
+        for (let i = 0; i < n; i++) {
+          const k = 32 * i + 31,
+            count = state[k] - (previous?.[k] ?? 0);
+          if (count > 0)
+            candidates.push({
+              id: mesh.cells[i].id,
+              material: mesh.cells[i].material,
+              count,
+            });
+        }
+        report.firstDirect = {
+          frame,
+          tick: frame * 2,
+          hits,
+          primary,
+          candidates,
+        };
+      }
+      previous = state;
       if (!side) saved.push(state);
       else if (!first && saved[frame - 1]) {
         const delta = firstCabinDelta(saved[frame - 1], state, n, e);
@@ -1461,7 +1505,7 @@ export async function diagnoseC5Fragments({
   mode = "baseline",
   reference = false,
 } = {}) {
-  if (mode !== "baseline" && mode !== "wall")
+  if (!["baseline", "wall", ...laws].includes(mode))
     throw new RangeError("Invalid fragment schedule");
   const fragments = { peak: 0, records: [], birth: null };
   const capture = await runImpact(
@@ -1471,7 +1515,15 @@ export async function diagnoseC5Fragments({
     true,
     cabinOptions(true, mode),
     { profile: false, fragments },
-  );
+  ).catch((error) => {
+    // Preserve the rejection and only expose completed diagnostic
+    // observations. No digest, acceptance or timing on a failed run.
+    if (fragments.birth && error instanceof Error)
+      Object.assign(error, {
+        fragmentEvidence: { mode, accepted: false, ...fragments },
+      });
+    throw error;
+  });
   if (!fragments.birth || !fragments.records.length)
     throw Error("Missing subdivision evidence");
   return {
