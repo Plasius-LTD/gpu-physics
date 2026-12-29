@@ -202,4 +202,4 @@ export { openImpactSparks, benchmarkImpactSparks, verifyImpactSparks } from "./s
 export { yardYawProbe, verifyWallLedger, assessApproach, assessSupport, verifySupport, verifyBrickStrike, verifyMasonry, verifyDeckOverload, captureMaterialYard, compareMaterialYard, verifyYardRamp, verifyYardOpening } from "./scenes/material-yard.js";
 export {verifyYardTruss} from "./scenes/truss-audit.js";
 export {assessCrush,verifyCrush} from "./scenes/crush-audit.js";
-export {verifyYardWork} from "./scenes/yard-work.js";
+export {verifyYardWork,assessYardMode} from "./scenes/yard-work.js";

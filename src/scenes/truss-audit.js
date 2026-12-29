@@ -84,6 +84,7 @@ function balance(pos, forces) {
 export async function verifyYardTruss(support = "truss", rateLimited = false) {
   if (!["truss", "fold"].includes(support)) throw Error("Expected axial truss");
   const m = materialYard(12, false, true, false, support);
+  m.support = support;
   if (rateLimited) m.rateLimited = true;
   const { device: d, details: adapter } = await requestSceneDevice(false);
   const B = globalThis.GPUBufferUsage;

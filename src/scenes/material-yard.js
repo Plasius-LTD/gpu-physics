@@ -426,7 +426,20 @@ export function materialYard(
 }
 
 export function materialShader(
-  { parts, edges, cabin, wall, props, car, bricks, rubble, probe, rateLimited },
+  {
+    parts,
+    edges,
+    cabin,
+    wall,
+    props,
+    car,
+    bricks,
+    rubble,
+    probe,
+    rateLimited,
+    support,
+    barrier,
+  },
   exhaustive = false,
   control = "normal",
   masks = false,
@@ -435,6 +448,12 @@ export function materialShader(
   ledger = false,
   work = false,
 ) {
+  // All folding modes compile the same entry points. Only telemetry storage
+  // length changes. Plain uses 32 words, ledger 45 + steps, work has scratch.
+  if (support === "fold") {
+    work = true;
+    ledger = true;
+  }
   // One owner per 32 possible partners. Masks only exclude pairs if
   // at least one axis cannot overlap even with a maximum 0.5 m partner.
   // Hash aliasing adds work but cannot remove a candidate.
@@ -452,7 +471,7 @@ fn brickSlot(i:u32)->u32{return u32(s[i].rest.w);}
     : ""
 }
 const parent=${cabin.parent}u;const child=${cabin.first}u;
-const dt=1./1920.;const scale=65536.;
+const dt=1./${barrier ? 3840 : 1920}.;const scale=65536.;
 struct Body {p:vec4f,v:vec4f,rest:vec4f,reaction:vec4f,spin:vec4f}
 struct Bond {ends:vec4f,axis:vec4f,law:vec4f,log:vec4f}
 struct Counter {x:atomic<i32>,y:atomic<i32>,z:atomic<i32>,hit:atomic<i32>,tx:atomic<i32>,ty:atomic<i32>,tz:atomic<i32>,live:u32,px:atomic<i32>,py:atomic<i32>,pz:atomic<i32>,pad:u32}
@@ -492,7 +511,7 @@ fn couple(i:u32,j:u32,f:vec3f){
  ${work ? "booked=q;" : ""}
  ${
    ledger
-     ? `if(belongs(i)!=belongs(j)){
+     ? `if(arrayLength(&logbook)>32u&&belongs(i)!=belongs(j)){
  if(belongs(i)){account(i,j,q);}else{account(j,i,-q);}
  }`
      : ""
@@ -543,7 +562,7 @@ fn neck(){
  }
  if(i>=E){return;}
  var e=bonds[i];if(e.log.x== -1.){return;}
- ${work ? `let loss=3885u+56u*N+2u*i;` : ""}
+ ${work ? `let loss=7725u+56u*N+2u*i;` : ""}
  let a=u32(e.ends.x);let b=u32(e.ends.y);
  if(s[a].p.w==0.||s[b].p.w==0.){${work ? "saveWork(loss,e.log.w);" : ""}bonds[i].log.x=-1.;return;}
  let d=s[b].p.xyz-s[a].p.xyz;let v=s[b].v.xyz-s[a].v.xyz;
@@ -715,13 +734,19 @@ fn contact(i:u32,j:u32){
  if(i>=deck&&i<wall&&j>=wall){kind=10u;}
  if(i<deck&&(wallCell(j)||j>=props+24u)){kind=8u;}
  if(wheel(i)){kind=9u;}
- share(j,i,kind,booked-normalQ);if(i<deck&&wallCell(j)){observe(i,j,q,velocity,inv,mag);}`
+ share(j,i,kind,booked-normalQ);if(metering()){
+ let step=atomicLoad(&logbook[44]);
+ if(i<deck&&wallCell(j)){observe(i,j,q,velocity,inv,mag,step);}
+ else if(step%${barrier ? 64 : 32}u==0u){
+ let groupIndex=select(select(2u,1u,i>=deck&&i<wall),0u,wheel(i));
+ observe(i,j,q,velocity,inv,mag,7680u+3u*(step/${barrier ? 64 : 32}u)+groupIndex);
+ }}`
      : ""
  }
  ${parts.at(-1).kind === "witness" ? "if(i==wall-1u&&j==N-1u&&a.reaction.w>0.){count(25u);}" : ""}
  if(i<deck&&wallCell(j)){
  count(0u);peak(8u,q.w);atomicAdd(&logbook[16],u32(mag*1024.));
- ${ledger ? "atomicAdd(&logbook[45u+atomicLoad(&logbook[44])],u32(mag*1024.));" : ""}
+ ${ledger ? "if(arrayLength(&logbook)>32u){atomicAdd(&logbook[45u+atomicLoad(&logbook[44])],u32(mag*1024.));}" : ""}
  if(i==parent){atomicMax(&sums[i].hit,i32(mag*scale));}
  if(person(i)){count(5u);}
  }
@@ -823,7 +848,7 @@ ${
  }
 }
 @compute @workgroup_size(128) fn advance(@builtin(global_invocation_id) id:vec3u){
- ${ledger ? "if(id.x==0u){count(44u);}" : ""}
+ ${ledger ? "if(id.x==0u&&arrayLength(&logbook)>32u){count(44u);}" : ""}
  let i=id.x;
  if(i<${striped ? lanes * 48 : masks ? (parts.length > 512 ? 768 : 384) : 1024}u){atomicStore(&bins[i],0u);}
  if(i>=N||sums[i].live==0u){return;}
@@ -846,7 +871,7 @@ ${
      : ""
  }
  var v=a.v.xyz+(j+ext)/m;v.y-=9.81*dt;
- ${work ? `${tallyShader}` : ""}
+ ${work ? `if(metering()){${tallyShader}}` : ""}
  peak(13u,length(v)*dt);
  if(wheel(i)){
  let torque=vec3f(vec3i(atomicExchange(&sums[i].tx,0),atomicExchange(&sums[i].ty,0),atomicExchange(&sums[i].tz,0)))/scale;
@@ -989,7 +1014,8 @@ export async function captureMaterialYard({
     throw Error("Separate fold barrier required");
   const records = [],
     budgets = [];
-  let logBytes = ledger ? (45 + 3840) * 4 : 128;
+  const steps = barrier ? 64 : 32;
+  let logBytes = ledger ? (45 + steps * frames) * 4 : 128;
   let hist;
   if (striped) masks = true;
   if (
@@ -1041,18 +1067,26 @@ export async function captureMaterialYard({
   const N = parts.length,
     E = edges.length;
   try {
-    const module = d.createShaderModule({
-      code: materialShader(
-        model,
-        exhaustive,
-        control,
-        masks,
-        striped,
-        anyImpact,
-        ledger,
-        energyAudit,
+    const shaderSource = materialShader(
+      model,
+      exhaustive,
+      control,
+      masks,
+      striped,
+      anyImpact,
+      ledger,
+      energyAudit,
+    );
+    const shaderSHA256 = Array.from(
+      new Uint8Array(
+        await crypto.subtle.digest(
+          "SHA-256",
+          new TextEncoder().encode(shaderSource),
+        ),
       ),
-    });
+      (b) => b.toString(16).padStart(2, "0"),
+    ).join("");
+    const module = d.createShaderModule({ code: shaderSource });
     const errors = (await module.getCompilationInfo()).messages.filter(
       (x) => x.type === "error",
     );
@@ -1139,12 +1173,15 @@ export async function captureMaterialYard({
       const floats = new Float32Array(raw, 0, (bytes - logBytes + 128) / 4),
         words = new Uint32Array(raw, bytes - logBytes);
       if (ledger) {
-        if (words[44] !== 32 * frame) throw Error("Missing ledger step");
+        if (words[44] !== steps * frame) throw Error("Missing ledger step");
         const next = wallBalance(model, floats, words, frame);
         if (barrier && frame) unwrapBarrier(next, records.at(-1));
         records.push(next);
         if (frame === duration)
-          hist = Array.from(words.slice(45, 3885), (q) => q / 1024);
+          hist = Array.from(
+            words.slice(45, 45 + steps * frames),
+            (q) => q / 1024,
+          );
       }
       const record = inspectYard(model, frame, floats, words);
       if (support === "fold" || measureCrush)
@@ -1185,7 +1222,7 @@ export async function captureMaterialYard({
           : {},
       );
       pass.setBindGroup(0, group);
-      for (let k = 0; k < 32; k++)
+      for (let k = 0; k < steps; k++)
         for (let j = 0; j < 3; j++) {
           pass.setPipeline(pipes[j]);
           pass.dispatchWorkgroups(groups[j]);
@@ -1250,8 +1287,9 @@ export async function captureMaterialYard({
       timings,
       digest,
       summary,
-      dispatches: 96,
-      workgroups: 32 * groups.reduce((a, b) => a + b, 0),
+      dispatches: 3 * steps,
+      shaderSHA256,
+      workgroups: steps * groups.reduce((a, b) => a + b, 0),
     };
   } finally {
     d.destroy();
@@ -2014,10 +2052,11 @@ function wallBalance(model, f, w, frame) {
   };
 }
 
-export function verifyWallLedger({ ledger, rows, hist }) {
+export function verifyWallLedger({ ledger, rows, hist, model }) {
+  const steps = model?.barrier ? 64 : 32;
   if (
     ledger?.length !== 121 ||
-    hist?.length !== 3840 ||
+    hist?.length !== steps * frames ||
     rows.length !== 121 ||
     !hist.every((v) => Number.isFinite(v) && v >= 0)
   )
@@ -2028,7 +2067,8 @@ export function verifyWallLedger({ ledger, rows, hist }) {
     cumulative = 0,
     peakX = 0;
   for (const [i, r] of ledger.entries()) {
-    for (let k = (i - 1) * 32; k >= 0 && k < i * 32; k++) cumulative += hist[k];
+    for (let k = (i - 1) * steps; k >= 0 && k < i * steps; k++)
+      cumulative += hist[k];
     if (
       r.frame !== i ||
       rows[i].frame !== i ||

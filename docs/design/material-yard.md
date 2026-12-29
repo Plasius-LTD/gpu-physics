@@ -424,3 +424,55 @@ dashpot force at one quarter of current flow resistance. This bounds the
 rate contribution at large strain rates and preserves the low-rate slope.
 The quarter fraction is a sensitivity assumption, not fitted data. All
 ordinary AJ inputs retain their original response.
+
+## AL • Meter equivalence and stiff-barrier stability
+
+AK compiled extra arithmetic and stores into only the instrumented WGSL
+source. Apple hardware ran metered and exhaustive variants identically,
+but the unmetered run differed by 0.358 µm at the first differing 1.5 m/s
+sample. Later trajectories diverged. This isolates an instrumentation
+dependency. No specific compiler instruction has been established as its
+cause. Keep the old results separate.
+
+For a given search schedule, folding runs now compile the same WGSL for
+ordinary, timed, ledger and work measurements. The length of the bound
+log buffer enables additional writes at runtime. The SHA-256 of the actual
+WGSL is included. Require identical state histories and terminal digests
+with or without metering, and compare physically identical search schedules
+against exhaustive. A shader hash alone cannot establish state identity.
+Winning diagnostic witnesses may differ because they compete for sample
+slots. Check each impulse independently using the measured pre-impulse
+velocity, wheel surface speed, normal, Coulomb cap and low-slip law. The
+additional floor, wheel and other samples are sparse. They verify the law
+as implemented and do not establish calibrated friction coefficients.
+
+The previous 12 m/s supported barrier run failed at frame 10. In a local
+diagnostic of that rejected step the folding dampers added 37.71 kJ and
+other vehicle dampers added 13.19 kJ. A viscous force sampled before a
+step can do positive work if the relative velocity reverses and grows
+during the step. The current steel fixture halves the integration interval
+to 1/3840 s (32 substeps per 120 Hz tick). All forces, thresholds, finite
+masses and frame durations remain. Histories now include 7680 microsteps
+for steel. The normal masonry case retains 3840. Check the per-frame signed
+damping work, the full energy bound, passenger and contact gates, and the
+independent momentum and energy ledgers before using the barrier results.
+
+### Frozen axial mode
+
+`assessYardMode(capture, frame)` estimates the largest mass-normalized
+vehicle damping eigenvalue by 100 power iterations. It applies the frozen
+damping operator to that synthetic mode alone at the two step lengths and
+reports the kinetic energy ratios. It separately evaluates the axial elastic
+tangent on that same direction. For a unit mass-normalized vector, the
+kick-then-drift linearized recurrence crosses the alternating-mode boundary
+when (2 h C + h² K) / 4 exceeds one, where C and K are the projected
+damping and stiffness. A value below one on a single direction is not a
+stability guarantee. Plastic loading, geometric stiffness, spin, contacts
+and the external world are absent in this diagnostic.
+
+The rejected old steel pose at frame 9 had a large component on cell 80
+(1.2 kg with 31 incident ties). The isolated damping energy ratio was
+0.527 at the original step. The coupled elastic index rose from 0.937
+at rest to 1.018 there. Halving the step gave 0.470 at the same pose.
+This supports a coupled stability problem. The measured full response
+remains the acceptance test.

@@ -755,7 +755,7 @@ test("AK simultaneous work closes against independent state and rejects omitted 
   last.elastic -= 1;
   budgets[1].witnesses = [];
   assert.throws(() => verifyYardWork(c), /Missing contact/);
-  words[3885 + 38] = 1;
+  words[7725 + 38] = 1;
   assert.throws(() => readBudget(m, f, words, { frame: 0 }), /channel/);
 });
 import { unwrapBarrier } from "../src/scenes/material-yard.js";
@@ -770,4 +770,67 @@ test("AK unwrap signed barrier reaction independently of state momentum", () => 
   unwrapBarrier(next, sample(32750));
   assert.equal(next.deck[1], 32776);
   assert.throws(() => unwrapBarrier(sample(17000), sample(0)), /out of range/);
+});
+test("AL identical WGSL for mapped, metered and resident folding runs", () => {
+  const m = materialYard(12, false, true, false, "fold");
+  m.support = "fold";
+  const code = (ledger, work) =>
+    materialShader(m, false, "normal", true, true, true, ledger, work);
+  assert.ok(
+    code(false, false) === code(true, true) &&
+      code(true, false) === code(true, true),
+  );
+  assert.match(code(true, true), /metering/);
+});
+import { verifySlip } from "../src/scenes/yard-work.js";
+test("AL distinguish rolling, reversed slip, light sliding and Coulomb saturation", () => {
+  const tyre = { kind: "wheel", r: 0.25, m: 3 };
+  const w = {
+    normal: [0, -1, 0],
+    velocity: [-1, 0, 0],
+    spin: [0, 0, -4],
+    impulse: 1,
+    inv: 0.5,
+    applied: [0, -1, 0],
+  };
+  assert.equal(verifySlip(w, tyre).error, 0);
+  assert.throws(
+    () => verifySlip({ ...w, spin: [0, 0, 4] }, tyre),
+    /Tangential/,
+  );
+  for (const sign of [-1, 1])
+    for (const speed of [0.1, 8]) {
+      const j = Math.min(0.26, speed * 0.48);
+      const q = {
+        ...w,
+        velocity: [sign * speed, 0, 0],
+        applied: [-sign * j, -1, 0],
+      };
+      const result = verifySlip(q, { kind: "brick" });
+      assert.equal(result.capped, speed === 8);
+      assert.ok(result.error < 1e-8);
+      assert.throws(
+        () =>
+          verifySlip({ ...q, applied: [sign * j, -1, 0] }, { kind: "brick" }),
+        /Tangential/,
+      );
+    }
+});
+import { assessYardMode } from "../src/scenes/yard-work.js";
+test("AL axial mode includes connected nodes and distinguishes independent pair stability", () => {
+  const model = materialYard(12, false, false, false, "fold", true);
+  model.support = "fold";
+  const poses = [{ xyz: model.parts.flatMap((p) => p.p), failed: [] }];
+  const m = assessYardMode({ model, poses }, 0);
+  assert.equal(m.node, 80);
+  assert.equal(m.degree, 31);
+  assert.ok(
+    m.pair < m.lambda &&
+      m.originalIndex < 1 &&
+      m.refinedIndex < m.originalIndex,
+  );
+  assert.ok(m.originalGain < 1 && m.refinedGain < m.originalGain);
+  for (const e of model.edges) e.k *= 2;
+  assert.ok(assessYardMode({ model, poses }, 0).originalIndex > 1);
+  assert.throws(() => assessYardMode({ model, poses }, 2), /mapped/);
 });
