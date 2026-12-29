@@ -496,3 +496,25 @@ sphere pair and all targets interact in one world. The reference is
 Inspect `audit.world.pairs` for the first contact and cumulative impulse of
 each sphere pair and each cell-to-target pair. See the
 [fixture protocol](docs/design/shared-world.md) for units and limitations.
+
+### Impact sparks
+
+In a WebGPU secure context, use the installed scenes entry. The existing
+vehicle solver first records four seconds of the dense yard. Then GPU sparks
+advance live over those recorded poses. A 16:9 canvas overlays the yard.
+See [fixture and limits](docs/design/impact-sparks.md) and
+[the browser example](tests/browser/sparks.html).
+
+```js
+import { captureC5SharedWorld, openImpactSparks } from "@plasius/gpu-physics/scenes";
+const scene = await captureC5SharedWorld({layout:"dense"});
+const sparks = await openImpactSparks(scene, {canvas});
+try {
+  for (let frame = 0; frame < 240; frame++) {
+    await new Promise(requestAnimationFrame);
+    await sparks.next();
+  }
+} finally {
+  sparks.close();
+}
+```

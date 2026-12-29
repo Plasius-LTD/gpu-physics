@@ -86,3 +86,10 @@ void benchmarkC5SharedWorld({layout:"rack"}).then(r=>r.work.activeCells);
 void verifyC5MissingContact().then(r=>r.step);
 // @ts-expect-error independent copies do not define a shared world
 void captureC5SharedWorld({replicas:8});
+import {openImpactSparks, verifyImpactSparks, benchmarkImpactSparks, type C5WorldRecording} from "@plasius/gpu-physics/scenes";
+async function proofSparks(scene:C5WorldRecording){
+ const s=await openImpactSparks(scene);
+ await s.next();await s.inspect();s.reset();s.close();
+ return [await verifyImpactSparks(scene),await benchmarkImpactSparks(scene,{capacity:100000})];
+}
+void proofSparks;

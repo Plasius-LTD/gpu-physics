@@ -541,7 +541,7 @@ export type C5WorldLayout="rack"|"dense";
 export interface C5SharedOptions {layout?:C5WorldLayout;reference?:boolean}
 export interface C5WorldPair {
  a:number;b:number;step:number;hits:number;total:number;peak:number;
- first:{depth:number;rate:number;normal:Vec3;impulse:number};
+ first:{position:Vec3;depth:number;rate:number;normal:Vec3;impulse:number};
 }
 export interface C5WorldReport {
  layout:C5WorldLayout;steps:number;pairs:C5WorldPair[];maxError:number;
@@ -556,9 +556,25 @@ export interface C5WorldFrame extends C5CabinFrame {
 export type C5WorldAudit=Omit<ClippedStrikeAudit,"mode">&{mode:"shared-world";world:C5WorldReport};
 export type C5WorldRecording=Omit<CabinRecording,"mode"|"bodies"|"frames">&{
  mode:"shared-world";audit:C5WorldAudit;
+ platen?:SparkEvent[];
  bodies:(CabinRecording["bodies"][number]&{object:string;id:number})[];
  frames:{xyz:(Vec3|null)[];rotation:number[][];row:C5WorldFrame|null}[];
 };
 export function captureC5SharedWorld(options?:C5SharedOptions):Promise<C5WorldRecording>;
 export function benchmarkC5SharedWorld(options?:C5SharedOptions&{onProgress?:(p:BenchmarkProgress)=>void}):Promise<Omit<C5CabinBenchmark,"mode"|"work"|"trace">&{mode:"shared-world";layout:C5WorldLayout;work:C5WorldFrame;trace:C5WorldFrame[];audit:C5WorldAudit}>;
 export function verifyC5MissingContact():Promise<{step:number;body:number;other:number;expected:number;observed:number}>;
+
+export interface SparkEvent {body:number;other?:number;frame:number;position:Vec3;normal:Vec3;impulse:number}
+export interface SparkStats {live:number;invalid:number;hash:number;aged:number;moving:number;sample:number[]}
+export interface SparkSummary {median:number;p95:number;max:number}
+export interface ImpactSparks {
+ adapter:AdapterDetails;capacity:number;events:SparkEvent[];
+ next():Promise<{frame:number;births:number;contacts:number}>;
+ inspect():Promise<SparkStats>; reset():void; close():void;
+}
+export function openImpactSparks(record:C5WorldRecording,options?:{canvas?:HTMLCanvasElement;capacity?:number;stress?:boolean}):Promise<ImpactSparks>;
+export function verifyImpactSparks(record:C5WorldRecording):Promise<{adapter:AdapterDetails;expected:number[];measured:number[];disabledInvalid:number;initial:SparkStats;repeat:SparkStats;moved:SparkStats;recycled:number;expired:number;events:number}>;
+export function benchmarkImpactSparks(record:C5WorldRecording,options?:{capacity?:0|1000|10000|100000;canvas?:HTMLCanvasElement}):Promise<{
+ adapter:AdapterDetails;physical:boolean;timestampQuery:boolean;capacity:number;rendered:boolean;groups:number;lanes:number;dispatches:number;ticksPerFrame:2;frames:240;warmup:10;final:SparkStats|null;
+ wall:SparkSummary|null;gpu:SparkSummary|null;renderGpu:SparkSummary|null;samples:{wallMs:number;gpuMs?:number|null;drawMs?:number|null}[];
+}>;

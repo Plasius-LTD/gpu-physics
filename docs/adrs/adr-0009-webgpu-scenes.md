@@ -181,3 +181,14 @@ Expose a separate clipped-strike test so a change in physical geometry can be as
 ### Shared impact yard
 
 Keep the additional rolling bodies in the existing C5 exchange group. Read one frozen pose set, resolve every eligible cross-object pair, then advance. Preserve the independent grid API and the AA single-scene reference. Bound the new fixture to two tested layouts. Measure actual contact connectivity, mass and momentum separately from the cost of the diagnostic readbacks. See the [shared-world protocol](../design/shared-world.md).
+
+### One-way particle proof
+
+Consume the shared world's audited impulse witnesses after capture. This
+isolates the authoritative solver from any effect pressure or presentation
+clock. The gpu-particles 0.1.22 spark update has XY motion and lifetime in Z.
+Reuse its two-vec4 layout and seed mixing, with explicit XYZ semantics and
+surface integration in the 3D qualification scene. Leave its published
+worker bindings and the renderer unchanged. Keep all particle updates and
+instancing on WebGPU. The software display diagnostic can transfer a finished
+image when the adapter cannot present a swapchain.

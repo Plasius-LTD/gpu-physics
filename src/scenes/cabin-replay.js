@@ -57,6 +57,9 @@ export async function recordCabin(
     });
   const frames = [],
     stages = [];
+  // Per-cell cumulative normal impulse is in the mapped state. Keep only
+  // the strongest new platen strike per frame, at the sampled wall face.
+  const platen = [], previous = new Float32Array(cells.length);
   function record(data, row) {
     const base = cells.length * 32 + edges * 8,
       shift = data?.[base + 1] ?? 0;
@@ -75,6 +78,16 @@ export async function recordCabin(
         src = data ?? balls;
       xyz.push(Array.from(src.subarray(a, a + 3)));
       rotation.push(Array.from(src.subarray(a + 12, a + 16)));
+    }
+    if (mesh.rack && data) {
+      let best;
+      for(let i=0;i<cells.length;i++){
+        const total=data[i*32+8], impulse=total-previous[i];
+        previous[i]=total;
+        if(xyz[i] && impulse > (best?.impulse ?? 0.05))
+          best={frame:frames.length,body:cells[i].id,position:[mesh.wall,xyz[i][1],xyz[i][2]],normal:[-1,0,0],impulse};
+      }
+      if(best) platen.push(best);
     }
     frames.push({ xyz, rotation, row: row ?? null });
   }
@@ -178,6 +191,7 @@ export async function recordCabin(
       split: c.split,
       hz: 60,
       wall: mesh.wall,
+      ...(mesh.rack ? {platen} : {}),
       bodies,
       capsules: c.capsules,
       rotating: [...c.wheels, ...offsets.map((j) => cells.length + j / 32)],

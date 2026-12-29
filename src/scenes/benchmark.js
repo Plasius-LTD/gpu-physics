@@ -42,7 +42,7 @@ export function summarize(samples) {
 }
 
 // A single deferred resolve keeps timestamp readback out of both modes.
-async function resolveTimestamps(device, querySet, samples) {
+export async function resolveTimestamps(device, querySet, samples) {
   const size = samples.length * 16;
   const resolve = device.createBuffer({
     size,

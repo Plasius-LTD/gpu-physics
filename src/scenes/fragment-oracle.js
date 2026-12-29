@@ -333,6 +333,7 @@ export function rackOracle(mesh, step, state, old, next, shift, mask) {
         total: 0,
         peak: 0,
         first: {
+          position: bodies[b - 1000].p.map((x,k) => x - bodies[b - 1000].r * w.normal[k]),
           depth: w.depth,
           rate: w.rate,
           normal: w.normal,
