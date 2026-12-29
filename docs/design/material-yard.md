@@ -94,3 +94,67 @@ conservation. At every recorded frame reject mass drift above 0.1 g, momentum
 residual above 0.3% of incident vehicle momentum, energy growth above 2%,
 occupant escape, angle violations or centre steps over 50 mm. The 40 mm
 wall/fragment bounds are failure ceilings, not desired overlap.
+
+## AE · separate search and overload controls
+
+The default remains AD. With `masks:true` the exchange dispatch assigns 16
+lanes to each body. Each lane owns 32 possible partners and up to one capsule.
+During evaluation a live partner marks its bit in each metre interval touched
+on each axis, expanded by its radius plus 0.5001 m. The largest permitted
+query radius is 0.5 m. The query centre must therefore be in all three
+intervals for a pair to overlap. Wrapping modulo eight only introduces
+false positives. One bit per slot prevents duplicates. The masks are cleared
+and rebuilt every microstep. No stress link sleeps. Exhaustive mode bypasses
+the masks. The new path trades additional workgroups for shorter serial
+walks and preserves 96 dependent dispatches per two-tick frame. Use normal
+AD and exhaustive AD as references before interpreting any time difference.
+
+For a distinct corner overload use `captureMaterialYard({speed:1.5, overload:true})`.
+An initial downward 2860 N s kick on the existing 110 kg tile at (11, −0.5, 3)
+adds 37180 J. The original 66 mm release distance and seam laws still apply.
+A loose 50 kg cube starts at (11, −2.8, 3). Require the released tile to contact
+it below the deck, all incident seams to fail and the cube to gain downward
+momentum relative to gravity alone. This separate destructive load does not
+represent any of the three ordinary vehicle speeds. Keep the ordinary ramp
+and zero released deck anchors as controls.
+
+## Brickwork
+
+Use `captureMaterialYard({masonry:true,speed:12})` for a second material
+model. Alternate courses have nine and eight masonry units. A half-unit
+setback at either end of each short course leaves the joint line staggered.
+Staggered bed connections span two lower units. Their face normal is vertical,
+even when the adjacent centres are offset. Head joints measure along the row.
+
+The history variable stores maximum demand over 10 mm opening, 18 mm slip
+and 55 mm compression scales. The joint loses stiffness progressively from
+55% demand through rupture at 100%. Compression stiffness is 1.35 times
+tension and the shear factor is 0.75. The contact solver still prevents free
+interpenetration after rupture. Movement cracks are counted separately from
+links discarded when a brick disappears.
+
+Only a direct, closing vehicle contact can shatter a brick in this model.
+Normal impulse divided by the microstep and nominal projected patch area
+gives the pressure proxy. A failed cell gives its eight independent cubic
+children its velocity, one eighth of its mass and half its edge length.
+They tile the original cube with the same centre of mass. Children become
+eligible on the next frozen pose. Parent contact and constraints then cease.
+This first proxy omits crack direction, fracture surface energy, angular
+fragment inertia and secondary rubble fracture. It is illustrative and
+has no engineering calibration. The fixed-platen spark fixture stays separate.
+
+Require local closure faster than 8 m/s and a pressure proxy above
+400 kPa. The patch estimate uses the smaller of the incident disk area
+and block face area. Wall link loss includes unbinding destroyed parents.
+The separate movement count requires the original mortar demand to have
+reached unity. The heavy brickwork check requires movement cracks, broken
+and intact bricks, rubble-to-vehicle impulses, steel yield, deck retention
+and load transfer. Its stronger base may remain attached. The original AD
+heavy fixture still independently requires a failed wall mount.
+
+There are 60 brick parents, 14 post units, and 480 initially dormant cube
+slots. Each can shatter at most once. The masked schedule uses 32 lanes per
+query instead of 16 for this larger pool. The example uses 0.40 m units,
+a 6 kg parent and 0.75 kg children. These are stylized lightweight blocks,
+not full-density fired clay. The characteristic thresholds were selected to
+separate three demonstration loads. They are not inferred material constants.

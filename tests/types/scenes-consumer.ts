@@ -95,3 +95,7 @@ async function proofSparks(scene:C5WorldRecording){
 void proofSparks;
 import {captureMaterialYard} from "@plasius/gpu-physics/scenes";
 void captureMaterialYard({speed:12}).then(result=>result.summary.deflection);
+import { verifyDeckOverload } from "@plasius/gpu-physics/scenes";
+void captureMaterialYard({speed:1.5,masks:true,overload:true}).then(verifyDeckOverload);
+import { verifyMasonry } from "@plasius/gpu-physics/scenes";
+void captureMaterialYard({speed:12,masonry:true}).then(verifyMasonry);

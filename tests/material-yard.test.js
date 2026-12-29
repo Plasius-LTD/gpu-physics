@@ -179,3 +179,122 @@ test("fragment correction preserves centre of mass and keeps the 40mm rejection"
   };
   assert.throws(() => auditYardRows(m, [row]), /Contact/);
 });
+test("AE overload adds one witness beneath a loaded tile without changing deck strength", async () => {
+  const { yardInput } = await import("../src/scenes/material-yard.js");
+  const a = materialYard(1.5),
+    b = materialYard(1.5, true);
+  assert.deepEqual(b.edges, a.edges);
+  assert.equal(b.parts.length, a.parts.length + 1);
+  assert.equal(yardInput(b).state[(b.wall - 1) * 20 + 5], -26);
+  assert.ok(
+    materialShader(b, false, "normal", true).includes("firstTrailingBit"),
+  );
+  assert.ok(materialShader(b, true, "normal", true).includes("for(var j=i+1u"));
+});
+test("deck proof rejects a stationary witness, missed contact or a surviving seam", async () => {
+  const { verifyDeckOverload } = await import("../src/scenes.js");
+  const model = materialYard(1.5, true),
+    i = model.wall - 1;
+  const summary = {
+    hits: 1,
+    tileY: -5,
+    tileReleased: true,
+    tileHits: 1,
+    witnessVy: -30,
+  };
+  const poses = [
+    {
+      xyz: [0, -6, 0],
+      failed: model.edges.flatMap((e, j) =>
+        e.a === i || e.b === i ? [j] : [],
+      ),
+    },
+  ];
+  assert.equal(verifyDeckOverload({ model, summary, poses }).tile, i);
+  for (const change of [
+    { tileReleased: false },
+    { witnessVy: -19.62 },
+    { tileHits: 0 },
+    { tileY: 0 },
+  ])
+    assert.throws(() =>
+      verifyDeckOverload({ model, summary: { ...summary, ...change }, poses }),
+    );
+  poses[0].failed.pop();
+  assert.throws(() => verifyDeckOverload({ model, summary, poses }));
+});
+test("bonded courses, independently moving mortar and volume-preserving rubble", () => {
+  const model = materialYard(6, false, true);
+  assert.equal(model.bricks.length, 60);
+  const b = model.parts[model.bricks[0]],
+    r = model.parts[model.rubble];
+  assert.equal(r.m * 8, b.m);
+  assert.equal(r.r ** 3 * 8, b.r ** 3);
+  assert.ok(
+    model.edges.some(
+      (e) =>
+        e.kind === "mortar" &&
+        Math.abs(e.d[1]) > 0.3 &&
+        Math.abs(e.d[2]) > 0.15,
+    ),
+  );
+  const code = materialShader(model);
+  assert.match(code, /slipDamage/);
+  assert.match(code, /impactPressure/);
+});
+test("masonry admission rejects inconsistent local shatter history and lost rubble", async () => {
+  const { verifyMasonry } = await import("../src/scenes.js");
+  const model = materialYard(12, false, true);
+  const summary = {
+    speed: 12,
+    shattered: [model.bricks[0]],
+    shatterCount: 1,
+    rubbleHits: 4,
+    rubbleCar: 1,
+    pressures: model.bricks.map((_, i) => (i === 0 ? 420000 : 0)),
+  };
+  assert.equal(verifyMasonry({ model, summary }), true);
+  for (const change of [
+    { speed: 6 },
+    { rubbleCar: 0 },
+    { shatterCount: 0 },
+    { pressures: model.bricks.map(() => 0) },
+  ])
+    assert.throws(() =>
+      verifyMasonry({ model, summary: { ...summary, ...change } }),
+    );
+});
+test("subdivision input keeps all rubble dormant and every child on the parent's centre of mass", () => {
+  const m = materialYard(12, false, true),
+    { state } = yardInput(m);
+  m.bricks.forEach((id, i) => {
+    const b = m.parts[id],
+      mom = [0, 0, 0];
+    let mass = 0;
+    for (let j = 0; j < 8; j++) {
+      const index = m.rubble + 8 * i + j;
+      assert.equal(state[index * 20 + 3], 0);
+      assert.equal(state[id * 20 + 11], m.rubble + 8 * i);
+      const c = m.parts[index];
+      mass += c.m;
+      for (let a = 0; a < 3; a++) {
+        const delta = ((j >> a) & 1 ? 1 : -1) * c.r;
+        assert.equal(Math.abs(delta) + c.r, b.r);
+        mom[a] += c.m * delta;
+      }
+    }
+    assert.equal(mass, b.m);
+    assert.ok(mom.every((x) => Math.abs(x) < 1e-12));
+  });
+});
+test("staggered interfaces distinguish slip from opening without driver speed labels", () => {
+  const a = materialYard(1.5, false, true),
+    b = materialYard(12, false, true);
+  assert.deepEqual(a.parts, b.parts);
+  assert.deepEqual(a.edges, b.edges);
+  assert.equal(materialShader(a), materialShader(b));
+  const { links } = yardInput(a);
+  a.edges.forEach((e, i) =>
+    assert.equal(links[i * 16 + 11], Number(e.kind === "mortar")),
+  );
+});

@@ -533,3 +533,8 @@ for (const speed of [1.5, 6, 12]) shots.push(await captureMaterialYard({ speed }
 verifyYardRamp(shots);
 console.table(shots.map(({ summary }) => summary));
 ```
+
+The [material yard controls](docs/design/material-yard.md) include optional
+axis masks and a separate overloaded deck corner. The original search is
+the default. The overload uses a real initial impulse and a falling receiver.
+Use the optional `masonry: true` scene and `tests/browser/brickwork.html` for staggered courses and direct-impact shattering.

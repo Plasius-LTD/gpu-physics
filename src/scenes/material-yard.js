@@ -4,7 +4,7 @@ import { clippedPairs } from "./fragment-contact.js";
 import { requestSceneDevice } from "./crash-gpu.js";
 const frames = 120,
   stride = 20;
-export function materialYard(speed = 12) {
+export function materialYard(speed = 12, overload = false, masonry = false) {
   if (![1.5, 6, 12].includes(speed))
     throw RangeError("Use approach speed 1.5, 6 or 12");
   const mesh = impactMesh(true, { split: true }),
@@ -68,39 +68,86 @@ export function materialYard(speed = 12) {
       if (z > -3) tie(i, i - 1, "seam", 180000, 0.074, 0.025, 0.8, 1000);
     }
   const wall = parts.length;
-  for (let y = 0; y < 7; y++)
-    for (let z = -5; z <= 5; z++) {
-      const post = Math.abs(z) === 5;
-      const i = cube(
-        [0, 0.2 + 0.4 * y, 0.4 * z],
-        0.2,
-        post ? 14 : 6,
-        post ? "post" : "brick",
-      );
-      if (!y)
-        tie(
-          i,
-          deck + 42 + 3 + Math.round(z * 0.4),
-          "mount",
-          post ? 185000 : 70000,
-          post ? 0.15 : 0.10,
-          post ? 0.055 : 0,
-          1,
-          230,
+  const bricks = [];
+  if (masonry) {
+    if (overload) throw RangeError("Run the corner overload separately");
+    let prior = [];
+    for (let course = 0; course < 7; course++) {
+      const row = [];
+      for (const z of [
+        -2,
+        ...Array.from(
+          { length: 9 - (course % 2) },
+          (_, k) => (k - 4 + 0.5 * (course % 2)) * 0.4,
+        ),
+        2,
+      ]) {
+        const post = Math.abs(z) === 2;
+        const i = cube(
+          [0, 0.2 + 0.4 * course, z],
+          0.2,
+          post ? 14 : 6,
+          post ? "post" : "brick",
         );
-      if (y)
-        tie(
-          i,
-          i - 11,
-          post ? "steel" : "mortar",
-          post ? 180000 : 74000,
-          post ? 0.25 : 0.10,
-          post ? 0.04 : 0,
-          0.72,
-          180,
-        );
-      if (z > -5) tie(i, i - 1, "mortar", 74000, 0.10, 0, 0.72, 180);
+        if (!post) bricks.push(i);
+        if (!course)
+          tie(
+            i,
+            deck + 45 + Math.round(z),
+            "mount",
+            post ? 240000 : 130000,
+            post ? 0.15 : 0.1,
+            post ? 0.055 : 0,
+            1,
+            260,
+          );
+        for (const j of prior) {
+          const gap = Math.abs(z - parts[j].p[2]);
+          if (post && gap < 0.01)
+            tie(i, j, "steel", 230000, 0.25, 0.04, 0.72, 220);
+          else if (!post && gap < 0.21)
+            tie(i, j, "mortar", 135000, 0.1, 0, 1, 190);
+        }
+        if (row.length && z - parts[row.at(-1)].p[2] < 0.41)
+          tie(i, row.at(-1), "mortar", 230000, 0.1, 0, 1, 280);
+        row.push(i);
+      }
+      prior = row;
     }
+  } else
+    for (let y = 0; y < 7; y++)
+      for (let z = -5; z <= 5; z++) {
+        const post = Math.abs(z) === 5;
+        const i = cube(
+          [0, 0.2 + 0.4 * y, 0.4 * z],
+          0.2,
+          post ? 14 : 6,
+          post ? "post" : "brick",
+        );
+        if (!y)
+          tie(
+            i,
+            deck + 42 + 3 + Math.round(z * 0.4),
+            "mount",
+            post ? 185000 : 70000,
+            post ? 0.15 : 0.1,
+            post ? 0.055 : 0,
+            1,
+            230,
+          );
+        if (y)
+          tie(
+            i,
+            i - 11,
+            post ? "steel" : "mortar",
+            post ? 180000 : 74000,
+            post ? 0.25 : 0.1,
+            post ? 0.04 : 0,
+            0.72,
+            180,
+          );
+        if (z > -5) tie(i, i - 1, "mortar", 74000, 0.1, 0, 0.72, 180);
+      }
   const props = parts.length;
   for (let n = 0; n < 3; n++)
     for (let j = 0; j < 8; j++) {
@@ -117,16 +164,54 @@ export function materialYard(speed = 12) {
       for (const bit of [1, 2, 4])
         if (j & bit) tie(i, i - bit, "wood", 36000, 0.135, 0.075, 0.7, 95);
     }
+  if (masonry) {
+    const rubble = parts.length;
+    for (const i of bricks)
+      for (let k = 0; k < 8; k++)
+        cube(parts[i].p, 0.1, parts[i].m / 8, "rubble");
+    return {
+      parts,
+      edges,
+      car,
+      deck,
+      wall,
+      props,
+      speed,
+      cabin,
+      bricks,
+      rubble,
+    };
+  }
+  if (overload) {
+    // One downward incident impulse at the outer corner. A loose witness
+    // cube below the deck accelerates under gravity before the tile hits it.
+    cube([11, -2.8, 3], 0.24, 50, "witness");
+    return { parts, edges, car, deck, wall, props, speed, cabin, overload };
+  }
   return { parts, edges, car, deck, wall, props, speed, cabin };
 }
 
 export function materialShader(
-  { parts, edges, cabin, wall, props, car },
+  { parts, edges, cabin, wall, props, car, bricks, rubble },
   exhaustive = false,
   control = "normal",
+  masks = false,
 ) {
+  // One owner per 32 possible partners. Masks only exclude pairs if
+  // at least one axis cannot overlap even with a maximum 0.5 m partner.
+  // Hash aliasing adds work but cannot remove a candidate.
+  if (masks && (parts.length > 1024 || parts.some((p) => p.r > 0.5)))
+    throw RangeError("Mask bounds");
+  const lanes = bricks ? 32 : 16;
   return /* wgsl */ `
 const N=${parts.length}u;const E=${edges.length}u;const wall=${wall}u;const props=${props}u;const deck=${car}u;
+${
+  bricks
+    ? `const rubble=${rubble}u;
+fn brickSlot(i:u32)->u32{return u32(s[i].rest.w);}
+`
+    : ""
+}
 const parent=${cabin.parent}u;const child=${cabin.first}u;
 const dt=1./1920.;const scale=65536.;
 struct Body {p:vec4f,v:vec4f,rest:vec4f,reaction:vec4f,spin:vec4f}
@@ -169,7 +254,19 @@ fn neck(){
  if(i==0u){neck();}
  if(i<N){
  let enabled=s[i].p.w>0.; sums[i].live=select(0u,1u,enabled);
- if(enabled){let key=bin(vec3i(floor(s[i].p.xyz)));atomicStore(&bins[1024u+i],atomicExchange(&bins[key],i+1u));}
+ ${
+   masks
+     ? `if(enabled){
+ let p=s[i].p.xyz;let reach=s[i].v.w+.5001;
+ let lo=vec3i(floor(p-reach));let hi=vec3i(floor(p+reach));
+ let base=(i>>5u)*24u;let bit=1u<<(i&31u);
+ for(var axis=0u;axis<3u;axis++){
+ for(var coord=lo[axis];coord<=hi[axis];coord++){
+ atomicOr(&bins[base+8u*axis+(u32(coord&7))],bit);
+ }}
+ }`
+     : `if(enabled){let key=bin(vec3i(floor(s[i].p.xyz)));atomicStore(&bins[1024u+i],atomicExchange(&bins[key],i+1u));}`
+ }
  }
  if(i>=E){return;}
  var e=bonds[i];if(e.log.x== -1.){return;}
@@ -179,6 +276,26 @@ fn neck(){
  let L=max(1e-6,length(d));let n=d/L;let rest=e.axis.w;
  let shear=e.law.y;
  let disp=d-e.axis.xyz;
+ ${
+   bricks
+     ? `if(e.law.w==1.){
+ // Bed and head joints use the face normal, not the diagonal centre line.
+ let face=select(vec3f(0,0,sign(e.axis.z)),vec3f(0,1,0),e.axis.y>.1);
+ let opening=dot(disp,face);
+ let slip=disp-opening*face;
+ let slipDamage=length(slip)/.018;
+ let demand=max(slipDamage,max(opening/.010,-opening/.055));
+ e.log.y=max(e.log.y,demand);
+ e.log.z=max(e.log.z,clamp((demand-.55)/.45,0.,1.));
+ if(e.log.z>=1.&&${control !== "unbreakable"}){e.log.x=-1.;e.log.w=0.;bonds[i].log=e.log;return;}
+ let intact=select(1.-e.log.z,1.,${control === "unbreakable"});
+ let normal=select(1.35,1.,opening>=0.)*opening;
+ let force=e.ends.z*(normal*face+.75*slip);
+ couple(a,b,(force+e.law.z*v)*(intact*dt));
+ e.log.w=.5*intact*dot(force,disp);bonds[i].log=e.log;return;
+ }`
+     : ""
+ }
  let strain=select(abs(L-rest),length(disp),shear>0.)/rest;
  e.log.y=max(e.log.y,strain);
  if((strain>e.ends.w||(shear>0.&&e.log.z>rest*e.ends.w*2.))&&${control !== "unbreakable"}){
@@ -274,24 +391,50 @@ fn contact(i:u32,j:u32){
  let slip=velocity-n*vn;impulse-=slip*min(.26*mag/max(length(slip),1e-7),.24/inv);
  }
  couple(j,i,impulse);
+ ${parts.at(-1).kind === "witness" ? "if(i==wall-1u&&j==N-1u&&a.reaction.w>0.){count(25u);}" : ""}
  if(i<deck&&wallCell(j)){
  count(0u);peak(8u,q.w);atomicAdd(&logbook[16],u32(mag*1024.));
  if(i==parent){atomicMax(&sums[i].hit,i32(mag*scale));}
  if(person(i)){count(5u);}
  }
- if(wallCell(i)&&j>=props){count(1u);}
+ ${
+   bricks
+     ? `if(wallCell(i)&&j>=props&&j<rubble){count(1u);}
+ if(i<deck&&wallCell(j)&&brickSlot(j)!=0u){
+ // A bounded nominal contact patch scales with the incident proxy.
+ let area=min(.16,3.14159265*r*r);
+ let impactPressure=mag/(dt*area);
+ if(vn< -8.){atomicMax(&sums[j].hit,i32(min(1e8,impactPressure)));}
+ }
+ if(j>=rubble){count(27u);if(i<deck){count(28u);}if(i>=props&&i<rubble){count(29u);}}`
+     : "if(wallCell(i)&&j>=props){count(1u);}"
+ }
  if(i<deck&&j>=deck&&j<wall){count(2u);}
  if(person(j)||person(i)){count(3u);peak(9u,q.w);}
  if(micro(i)||micro(j)){count(4u);}
  if(i>=deck&&j>=wall){peak(11u,q.w);}
 }
 @compute @workgroup_size(64) fn exchange(@builtin(global_invocation_id) id:vec3u){
- let i=id.x;if(i>=N||sums[i].live==0u){return;}
+ ${masks ? `let i=id.x/${lanes}u;let lane=id.x%${lanes}u;` : "let i=id.x;"}if(i>=N||sums[i].live==0u){return;}
  let x=s[i].p.xyz;let r=s[i].v.w;
  ${
    exhaustive
-     ? `for(var j=i+1u;j<N;j++){contact(i,j);}`
-     : `
+     ? masks
+       ? `for(var j=i+1u+lane;j<N;j+=${lanes}u){contact(i,j);}`
+       : `for(var j=i+1u;j<N;j++){contact(i,j);}`
+     : masks
+       ? `
+ let c=vec3u(vec3i(floor(x))&vec3i(7));
+ let base=lane*24u;
+ var bits=atomicLoad(&bins[base+c.x]) & atomicLoad(&bins[base+8u+c.y]) & atomicLoad(&bins[base+16u+c.z]);
+ let start=max(i+1u,select(0u,191u,i<191u));
+ if(start>=32u*(lane+1u)){bits=0u;}
+ else if(start>32u*lane){bits &= 0xffffffffu<<(start&31u);}
+ while(bits!=0u){
+ let j=32u*lane+firstTrailingBit(bits);bits &= bits-1u;contact(i,j);
+ }
+ `
+       : `
  // Radius <= .5. Even on the bin seam every possible centre is within the inclusive range.
  let l=vec3i(floor(x-vec3f(r+.50001)));let h=vec3i(floor(x+vec3f(r+.50001)));
  for(var z=l.z;z<=h.z;z++){for(var y=l.y;y<=h.y;y++){for(var k=l.x;k<=h.x;k++){
@@ -301,7 +444,7 @@ fn contact(i:u32,j:u32){
  `
  }
  if(person(i)||wheel(i)){return;}
- for(var k=0u;k<14u;k++){
+ for(var k=${masks ? "lane" : "0u"};k<14u;k+=${masks ? lanes + "u" : "1u"}){
  let link=capsules[k];let a=u32(link.x);let b=u32(link.y);
  let p=s[a].p.xyz;let v=s[b].p.xyz-p;
  let u=dot(x-p,v)/max(dot(v,v),1e-8);
@@ -318,7 +461,7 @@ fn contact(i:u32,j:u32){
 }
 @compute @workgroup_size(128) fn advance(@builtin(global_invocation_id) id:vec3u){
  let i=id.x;
- if(i<1024u){atomicStore(&bins[i],0u);}
+ if(i<${masks ? (parts.length > 512 ? 768 : 384) : 1024}u){atomicStore(&bins[i],0u);}
  if(i>=N||sums[i].live==0u){return;}
  var a=s[i];let m=a.p.w;
  let j=vec3f(vec3i(atomicExchange(&sums[i].x,0),atomicExchange(&sums[i].y,0),atomicExchange(&sums[i].z,0)))/scale;
@@ -348,24 +491,50 @@ fn contact(i:u32,j:u32){
  }
  a.p.w=0.;
  }
+ ${
+   bricks
+     ? `if(i>=wall&&i<props&&a.rest.w>0.){
+ let stress=atomicExchange(&sums[i].hit,0);
+ a.spin.w=max(a.spin.w,f32(stress));
+ if(stress>400000&&${control !== "unbreakable" && control !== "noShatter"}){
+ let start=u32(a.rest.w);
+ for(var k=0u;k<8u;k++){
+ let h=start+k;
+ s[h].p=vec4f(a.p.xyz+.1*orientation(k),m/8.);
+ s[h].v=vec4f(v,.1);
+ }
+ count(26u);a.p.w=0.;
+ }
+ }`
+     : ""
+ }
  s[i]=a;
 }
 `;
 }
-export function yardInput({ parts, edges, speed, car }) {
+export function yardInput({
+  parts,
+  edges,
+  speed,
+  car,
+  overload,
+  wall,
+  bricks,
+  rubble,
+}) {
   const state = new Float32Array(parts.length * stride),
     links = new Float32Array(edges.length * 16);
   parts.forEach(({ p, m, r, kind }, i) =>
     state.set(
       [
         ...p,
-        kind === "child" ? 0 : m,
+        kind === "child" || kind === "rubble" ? 0 : m,
         i < car ? speed : 0,
-        0,
+        overload && i === wall - 1 ? -26 : 0,
         0,
         r,
         ...p,
-        0,
+        bricks?.includes(i) ? rubble + 8 * bricks.indexOf(i) : 0,
         0,
         0,
         0,
@@ -378,9 +547,20 @@ export function yardInput({ parts, edges, speed, car }) {
       stride * i,
     ),
   );
-  edges.forEach(({ a, b, k, d, limit, yieldAt, shear, damping }, i) =>
+  edges.forEach(({ a, b, k, d, limit, yieldAt, shear, damping, kind }, i) =>
     links.set(
-      [a, b, k, limit, ...d, Math.hypot(...d), yieldAt, shear, damping, 0],
+      [
+        a,
+        b,
+        k,
+        limit,
+        ...d,
+        Math.hypot(...d),
+        yieldAt,
+        shear,
+        damping,
+        bricks && kind === "mortar" ? 1 : 0,
+      ],
       16 * i,
     ),
   );
@@ -392,10 +572,18 @@ export async function captureMaterialYard({
   exhaustive = false,
   control = "normal",
   benchmark = false,
+  masks = false,
+  overload = false,
+  masonry = false,
 } = {}) {
-  if (!["normal", "ghost", "unbreakable"].includes(control))
+  if (
+    !(masonry && control === "noShatter") &&
+    !["normal", "ghost", "unbreakable"].includes(control)
+  )
     throw RangeError("Unknown control");
-  const model = materialYard(speed),
+  if (overload && speed !== 1.5)
+    throw RangeError("Use gentle speed for the separate overload fixture");
+  const model = materialYard(speed, overload, masonry),
     { parts, edges } = model;
   const { device: d, details: adapter } = await requestSceneDevice(benchmark);
   const { state, links } = yardInput(model);
@@ -403,7 +591,7 @@ export async function captureMaterialYard({
     E = edges.length;
   try {
     const module = d.createShaderModule({
-      code: materialShader(model, exhaustive, control),
+      code: materialShader(model, exhaustive, control, masks),
     });
     const errors = (await module.getCompilationInfo()).messages.filter(
       (x) => x.type === "error",
@@ -445,8 +633,10 @@ export async function captureMaterialYard({
     );
     const groups = [
       Math.ceil(Math.max(N, E) / 128),
-      Math.ceil(N / 64),
-      Math.ceil(Math.max(1024, N) / 128),
+      Math.ceil((N * (masks ? (model.bricks ? 32 : 16) : 1)) / 64),
+      Math.ceil(
+        Math.max(masks ? (parts.length > 512 ? 768 : 384) : 1024, N) / 128,
+      ),
     ];
     const bytes = state.byteLength + links.byteLength + 128;
     const stage = buf(bytes, B.MAP_READ | B.COPY_DST);
@@ -532,7 +722,12 @@ export async function captureMaterialYard({
       if (!benchmark || frame === frames) digest = await snap(frame);
     }
     const summary = rows.at(-1);
-    qualifyYard(summary);
+    if (overload) verifyDeckOverload({ model, summary, poses });
+    else {
+      if (masonry && control === "noShatter") verifyMasonry({ model, summary });
+      qualifyYard(summary);
+      if (masonry) verifyMasonry({ model, poses, summary });
+    }
     auditYardRows(model, rows);
     const timing = benchmark
       ? {
@@ -570,7 +765,11 @@ export function qualifyYard(row) {
       row.yielded &&
       row.children &&
       row.capsules &&
-      row.counts.mount &&
+      // AD must tear a wall mount. Brickwork may keep its stronger footings,
+      // but must transfer load through a cracking joint and moving rubble.
+      (row.shattered
+        ? row.jointCracks > 0 && row.anchors === 0
+        : row.counts.mount) &&
       row.counts.mortar
     )
   )
@@ -585,7 +784,7 @@ export function qualifyYard(row) {
 }
 export function auditYardRows(model, rows) {
   const mass = model.parts.reduce(
-    (n, b) => n + (b.kind === "child" ? 0 : b.m),
+    (n, b) => n + (b.kind === "child" || b.kind === "rubble" ? 0 : b.m),
     0,
   );
   for (const row of rows) {
@@ -617,7 +816,7 @@ export function auditYardRows(model, rows) {
   }
 }
 export function inspectYard(
-  { parts, edges, speed, deck, wall, props, cabin },
+  { parts, edges, speed, deck, wall, props, cabin, overload, bricks, rubble },
   frame,
   f,
   w,
@@ -664,8 +863,14 @@ export function inspectYard(
       deflection = Math.max(deflection, Math.abs(f[k]));
   }
   const counts = {};
+  let jointCracks = 0,
+    worstDemand = 0;
   for (const [i, e] of edges.entries()) {
     const k = parts.length * stride + i * 16 + 12;
+    if (bricks && e.kind === "mortar") {
+      worstDemand = Math.max(worstDemand, f[k + 1]);
+      if (f[k] === -1 && f[k + 1] >= 1) jointCracks++;
+    }
     if (f[k] === -1) {
       failed.push(i);
       counts[e.kind] = (counts[e.kind] ?? 0) + 1;
@@ -719,25 +924,62 @@ export function inspectYard(
   const momentum =
     Math.hypot(
       p[0] - initial * speed - ext[0],
-      p[1] + (mass * 9.81 * frame) / 60 - ext[1],
+      p[1] + (mass * 9.81 * frame) / 60 - ext[1] + (overload ? 110 * 26 : 0),
       p[2] - ext[2],
     ) /
     (initial * speed);
+  const shattered = bricks?.filter((i) => !f[i * stride + 3]);
+  if (bricks)
+    for (const [idx, i] of bricks.entries()) {
+      const mass = f[i * stride + 3];
+      for (let k = 0; k < 8; k++)
+        if (
+          f[(rubble + 8 * idx + k) * stride + 3] !== (mass ? 0 : parts[i].m / 8)
+        )
+          throw Error("Invalid masonry topology");
+    }
   const peak = new Float32Array(w.buffer, w.byteOffset + 32, 6);
   return {
     row: {
-      free: freeBlocks({ deck, wall, props, edges }, failed, detached),
+      free: freeBlocks(
+        { deck, wall, props, edges },
+        failed,
+        detached,
+        shattered,
+      ),
       frame,
       speed,
       mass,
       momentum,
-      energy: (energy + elastic) / (0.5 * (initial + 4.8) * speed * speed),
+      energy:
+        (energy + elastic) /
+        (0.5 * (initial + 4.8) * speed * speed + (overload ? 55 * 26 * 26 : 0)),
       reaction: ext,
       flex,
       deflection,
       broken,
       yielded,
       anchors,
+      ...(overload
+        ? {
+            tileReleased: detached.has(wall - 1),
+            tileY: xyz[(wall - 1) * 3 + 1],
+            witnessVy: f[(parts.length - 1) * stride + 5],
+            tileHits: w[25],
+          }
+        : {}),
+      ...(bricks
+        ? {
+            jointCracks,
+            worstDemand,
+            shattered,
+            shatterCount: w[26],
+            rubbleHits: w[27],
+            rubbleCar: w[28],
+            rubbleCrate: w[29],
+            pressures: bricks.map((i) => f[i * stride + 19]),
+          }
+        : {}),
       counts,
       hits: w[0],
       debris: w[1],
@@ -757,7 +999,7 @@ export function inspectYard(
 
 // Count actual connected load paths to surviving mounts. A broken seam
 // alone cannot establish that a brick is loose.
-export function freeBlocks(model, failed, detached) {
+export function freeBlocks(model, failed, detached, shattered = []) {
   const { deck, wall, props, edges } = model;
   const attached = new Set();
   for (let i = deck; i < wall; i++) if (!detached.has(i)) attached.add(i);
@@ -771,7 +1013,8 @@ export function freeBlocks(model, failed, detached) {
   });
   for (const i of attached) for (const j of adj[i]) attached.add(j);
   let free = 0;
-  for (let i = wall; i < props; i++) if (!attached.has(i)) free++;
+  for (let i = wall; i < props; i++)
+    if (!attached.has(i) && !shattered.includes(i)) free++;
   return free;
 }
 function distribution(samples) {
@@ -833,12 +1076,21 @@ export function verifyYardRamp(results) {
 
 // Independent swept 50 mm probe across the original wall footprint. A clear
 // path excludes the entire conservative bounding cube of every live body.
-export function verifyYardOpening({ model, poses }) {
+export function verifyYardOpening({ model, poses, rows }) {
   const { parts, wall, props, cabin } = model;
   if (poses.length !== 121) throw Error("Need a captured world");
   function trace(pose, y, z) {
     const out = [];
+    const broken = model.bricks ? rows[poses.indexOf(pose)].shattered : [];
     parts.forEach(({ p, r, box }, i) => {
+      if (model.bricks) {
+        if (
+          broken.includes(i) ||
+          (i >= model.rubble &&
+            !broken.includes(model.bricks[Math.floor((i - model.rubble) / 8)]))
+        )
+          return;
+      }
       if (
         (i === cabin.parent && pose.split) ||
         (i >= cabin.first && i < model.deck && !pose.split)
@@ -884,4 +1136,56 @@ export function verifyYardOpening({ model, poses }) {
     }
   }
   throw Error("No verified opening next to a retained post");
+}
+
+// Require release, an actual contact after release, and independent receiver
+// momentum beyond its analytic gravity-only velocity. Neither body may rest
+// on the nominal foundation height after the deck opens.
+export function verifyDeckOverload({ model, summary, poses }) {
+  const i = model.wall - 1;
+  const impulse = 50 * (summary.witnessVy + 9.81 * 2);
+  if (
+    !model.overload ||
+    !summary.tileReleased ||
+    !(summary.tileY < -3) ||
+    !(summary.tileHits > 0) ||
+    !(impulse < -50) ||
+    !summary.hits
+  )
+    throw Error("Missing physical deck release or transfer");
+  if (poses.length) {
+    const seams = model.edges.flatMap((e, j) =>
+      e.a === i || e.b === i ? [j] : [],
+    );
+    if (
+      !seams.length ||
+      !seams.every((j) => poses.at(-1).failed.includes(j)) ||
+      !(poses.at(-1).xyz.at(-2) < summary.tileY)
+    )
+      throw Error("Tile still attached or passed through witness");
+  }
+  return { tile: i, impulse };
+}
+
+export function verifyMasonry({ model, summary: r }) {
+  if (!model.bricks || !r.shattered || r.shatterCount !== r.shattered.length)
+    throw Error("Missing masonry telemetry");
+  if (
+    r.speed === 12 &&
+    (!r.shatterCount ||
+      !r.rubbleHits ||
+      !r.rubbleCar ||
+      r.shatterCount === model.bricks.length)
+  )
+    throw Error("Missing local brick shatter " + JSON.stringify(r));
+  if (r.speed !== 12 && r.shatterCount) throw Error("Premature shatter");
+  if (r.speed === 6 && !(r.jointCracks > 0))
+    throw Error("Missing movement failure");
+  for (const [k, i] of model.bricks.entries())
+    if (
+      !Number.isFinite(r.pressures[k]) ||
+      r.shattered.includes(i) !== r.pressures[k] > 400000
+    )
+      throw Error("Pressure mismatch");
+  return true;
 }
