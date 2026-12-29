@@ -313,3 +313,12 @@ covers the vehicle's structural links. The yard still has axis-aligned deck,
 masonry and crate cells, clipped fragments and wheel contact proxies. The
 unchanged AG support statistics measure displacement against initial vectors
 in straight travel. They are not invariant strain measures for turning.
+
+The rigid-spin probe has no relative radial speed even when the corner is
+offset. Six additional cases isolate one existing frame member at rest
+length using the same evaluate kernel. With relative velocity ±1 m/s
+along X, Z and (0.6, 0.8, 0), damping of 210 N s/m should give equal and
+opposite 210 N forces rotating with the member and total power −210 W.
+Each pair repeats with only its damping coefficient zeroed. The positive
+check must reject this disabled control. Force and power checks allow
+0.05 N and 0.05 W for f32 and integer impulse rounding.

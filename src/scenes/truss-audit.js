@@ -123,6 +123,34 @@ export async function verifyYardTruss() {
       size: sizes[1] + sizes[2],
       usage: B.MAP_READ | B.COPY_DST,
     });
+    async function evaluate(input) {
+      buffers.forEach((buf, i) =>
+        d.queue.writeBuffer(
+          buf,
+          0,
+          i === 0
+            ? input.state
+            : i === 1
+              ? input.links
+              : new Uint8Array(sizes[i]),
+        ),
+      );
+      const enc = d.createCommandEncoder(),
+        pass = enc.beginComputePass();
+      pass.setPipeline(pipe);
+      pass.setBindGroup(0, group);
+      pass.dispatchWorkgroups(Math.ceil(Math.max(n, m.edges.length) / 128));
+      pass.end();
+      enc.copyBufferToBuffer(buffers[1], 0, read, 0, sizes[1]);
+      enc.copyBufferToBuffer(buffers[2], 0, read, sizes[1], sizes[2]);
+      d.queue.submit([enc.finish()]);
+      await read.mapAsync(globalThis.GPUMapMode.READ);
+      const raw = read.getMappedRange().slice();
+      read.unmap();
+      const log = new Float32Array(raw),
+        sums = new Int32Array(raw, sizes[1]);
+      return { log, sums };
+    }
     const samples = [];
     for (const [axis, degrees] of [
       [[1, 0, 0], 37],
@@ -132,31 +160,7 @@ export async function verifyYardTruss() {
     ]) {
       for (const load of [0, 0.002]) {
         const input = trussCase(m, axis, degrees, load);
-        buffers.forEach((buf, i) =>
-          d.queue.writeBuffer(
-            buf,
-            0,
-            i === 0
-              ? input.state
-              : i === 1
-                ? input.links
-                : new Uint8Array(sizes[i]),
-          ),
-        );
-        const enc = d.createCommandEncoder(),
-          pass = enc.beginComputePass();
-        pass.setPipeline(pipe);
-        pass.setBindGroup(0, group);
-        pass.dispatchWorkgroups(Math.ceil(Math.max(n, m.edges.length) / 128));
-        pass.end();
-        enc.copyBufferToBuffer(buffers[1], 0, read, 0, sizes[1]);
-        enc.copyBufferToBuffer(buffers[2], 0, read, sizes[1], sizes[2]);
-        d.queue.submit([enc.finish()]);
-        await read.mapAsync(globalThis.GPUMapMode.READ);
-        const raw = read.getMappedRange().slice();
-        read.unmap();
-        const log = new Float32Array(raw),
-          sums = new Int32Array(raw, sizes[1]);
+        const { log, sums } = await evaluate(input);
         let energy = 0,
           strain = 0;
         for (const [i, e] of m.edges.entries())
@@ -189,8 +193,82 @@ export async function verifyYardTruss() {
           throw Error("Structural balance " + JSON.stringify(row));
       }
     }
-    return { adapter, samples };
+    // Isolate one real frame member by marking every other link inactive.
+    const radial = [];
+    const e = m.edges[0],
+      rest = Math.hypot(...e.d);
+    for (const direction of [
+      [1, 0, 0],
+      [0, 0, 1],
+      [0.6, 0.8, 0],
+    ]) {
+      for (const speed of [-1, 1]) {
+        const input = yardInput(m);
+        for (let i = 1; i < m.edges.length; i++) input.links[16 * i + 12] = -1;
+        input.state.set([0, 0, 0], 20 * e.a);
+        input.state.set(
+          direction.map((x) => x * rest),
+          20 * e.b,
+        );
+        input.state.set(
+          direction.map((x) => (-x * speed) / 2),
+          20 * e.a + 4,
+        );
+        input.state.set(
+          direction.map((x) => (x * speed) / 2),
+          20 * e.b + 4,
+        );
+        const pair = async () => {
+          const { sums, log } = await evaluate(input);
+          if (log[12] !== 0 || log[15] > 1e-8)
+            throw Error("Radial fixture prestrained");
+          return [e.a, e.b].map((i) =>
+            [0, 1, 2].map((j) => (sums[i * 12 + j] * 1920) / 65536),
+          );
+        };
+        const [a, b] = await pair();
+        const power = checkRadial(direction, speed, e.damping, a, b);
+        input.links[10] = 0;
+        const off = await pair();
+        if (off.flat().some((x) => Math.abs(x) > 0.05))
+          throw Error("Disabled pair still active");
+        let rejected = false;
+        try {
+          checkRadial(direction, speed, e.damping, ...off);
+        } catch (err) {
+          if (err.message !== "Radial damping mismatch") throw err;
+          rejected = true;
+        }
+        if (!rejected) throw Error("Undamped pair passed");
+        radial.push({
+          direction,
+          speed,
+          damping: e.damping,
+          a,
+          b,
+          power,
+          off,
+          rejected,
+        });
+      }
+    }
+    return { adapter, samples, radial };
   } finally {
     d.destroy();
   }
+}
+
+// Projected force must rotate with the current bond. Both signs dissipate
+// c*v². Include f32 rest length and half an integer impulse quantum per axis.
+export function checkRadial(direction, speed, c, a, b) {
+  const power = -speed * dot(a, direction);
+  if (!(
+    power < 0 &&
+    Math.abs(power + c * speed * speed) < 0.05 &&
+    a.every(
+      (x, i) => x + b[i] === 0 && Math.abs(x - c * speed * direction[i]) < 0.05,
+    )
+  ))
+    throw Error("Radial damping mismatch");
+  return power;
 }

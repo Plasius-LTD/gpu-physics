@@ -627,4 +627,4 @@ export function assessApproach(capture:MaterialYardResult):{firstHit:number;peak
 export interface WallBalance {frame:number;original:Vec3;rubble:Vec3;gravity:number;vehicle:Vec3;vehicleRubble:Vec3;deck:Vec3;crates:Vec3}
 export function verifyWallLedger(capture:MaterialYardResult):{first:{step:number;normal:number};peakResidual:number;peakX:number;cumulative:number;final:WallBalance};
 export function yardYawProbe(degrees?:number):{degrees:number;energy:number;peakForce:number;peakLengthError:number;broken:number};
-export function verifyYardTruss():Promise<{adapter:AdapterDetails;samples:Array<{axis:Vec3;degrees:number;load:number;energy:number;strain:number;error:number;net:number;torque:number;peak:number}>}>;
+export function verifyYardTruss():Promise<{adapter:AdapterDetails;radial:Array<{direction:Vec3;speed:number;damping:number;a:Vec3;b:Vec3;power:number;off:Vec3[];rejected:boolean}>;samples:Array<{axis:Vec3;degrees:number;load:number;energy:number;strain:number;error:number;net:number;torque:number;peak:number}>}>;

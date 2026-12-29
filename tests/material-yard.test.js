@@ -568,3 +568,21 @@ test("AI rotating and loaded truss retains energy and balances internal forces",
     /Noncentral/,
   );
 });
+test("AI axial damping distinguishes loss, reversed work and nonreciprocal forces", async () => {
+  const { checkRadial } = await import("../src/scenes/truss-audit.js");
+  for (const v of [-1, 1]) {
+    const n = [0.6, 0.8, 0],
+      a = n.map((x) => x * 210 * v),
+      b = a.map((x) => -x);
+    assert.equal(checkRadial(n, v, 210, a, b), -210);
+    for (const [x, y] of [
+      [b, a],
+      [a, a],
+      [
+        [0, 0, 0],
+        [0, 0, 0],
+      ],
+    ])
+      assert.throws(() => checkRadial(n, v, 210, x, y), /Radial/);
+  }
+});
