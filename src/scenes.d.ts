@@ -578,3 +578,35 @@ export function benchmarkImpactSparks(record:C5WorldRecording,options?:{capacity
  adapter:AdapterDetails;physical:boolean;timestampQuery:boolean;capacity:number;rendered:boolean;groups:number;lanes:number;dispatches:number;ticksPerFrame:2;frames:240;warmup:10;final:SparkStats|null;
  wall:SparkSummary|null;gpu:SparkSummary|null;renderGpu:SparkSummary|null;samples:{wallMs:number;gpuMs?:number|null;drawMs?:number|null}[];
 }>;
+
+export type YardSpeed = 1.5 | 6 | 12;
+export interface MaterialYardRow {
+ frame:number; speed:YardSpeed; mass:number; momentum:number; energy:number;
+ reaction: number[]; flex:number; deflection:number; broken:number; yielded:number;
+ free:number; anchors:number; counts:Record<string,number>; hits:number; debris:number;
+ deck:number; nodes:number; children:number; passengerWall:number; capsules:number;
+ peak:number[]; normalImpulse:number; violation:number; escape:number;
+}
+export interface MaterialYardResult {
+ timing:{wall:YardDistribution;gpu:YardDistribution|null;submit:YardDistribution}|null;
+ adapter:AdapterDetails;
+ model:{
+  speed:YardSpeed; deck:number; wall:number; props:number;
+  parts:Array<{p:Vec3;r:number;m:number;box:boolean;kind:string}>;
+  edges:Array<{a:number;b:number;kind:string;limit:number;k:number}>;
+  cabin:{parent:number;first:number;wheels:number[];capsules:Vec3[]};
+ };
+ rows:MaterialYardRow[];
+ poses:Array<{xyz:number[];spin:number[];failed:number[];split:boolean}>;
+ timings:Array<{frame:number;wall:number;submit:number;gpu:number|null}>;
+ digest:string;summary:MaterialYardRow;dispatches:number;workgroups:number;
+}
+/** A bounded finite-structure capture or separately timed resident run. */
+export function captureMaterialYard(options?:{
+ speed?:YardSpeed;exhaustive?:boolean;benchmark?:boolean;
+ control?:"normal"|"ghost"|"unbreakable";
+}):Promise<MaterialYardResult>;
+interface YardDistribution {median:number;p95:number;max:number}
+export function compareMaterialYard(a:MaterialYardResult,b:MaterialYardResult):true;
+export function verifyYardRamp(results:MaterialYardResult[]):true;
+export function verifyYardOpening(capture:MaterialYardResult):{frame:number;y:number;z:number;occupiedBefore:number;occupiedAfter:null;retainedPost:number;retainedZ:number};

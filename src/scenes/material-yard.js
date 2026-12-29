@@ -1,0 +1,887 @@
+// Numerical fixture, SI units. One world and one frozen pose per microstep.
+import { impactMesh } from "./impact.js";
+import { clippedPairs } from "./fragment-contact.js";
+import { requestSceneDevice } from "./crash-gpu.js";
+const frames = 120,
+  stride = 20;
+export function materialYard(speed = 12) {
+  if (![1.5, 6, 12].includes(speed))
+    throw RangeError("Use approach speed 1.5, 6 or 12");
+  const mesh = impactMesh(true, { split: true }),
+    cabin = mesh.rig.cabin;
+  const parts = mesh.cells.map(({ p, r, m, material }, i) => ({
+    p: [p[0] + 4.24 - (i >= 222 && i < 228 ? 0.06 : 0), p[1], p[2]],
+    r,
+    m: i >= 210 ? (i >= 234 ? 0.3 : 2.4) : m,
+    kind:
+      i >= 234
+        ? "child"
+        : i >= 210
+          ? "panel"
+          : i >= 195
+            ? "passenger"
+            : i >= 191
+              ? "wheel"
+              : material,
+    box: false,
+  }));
+  const edges = [];
+  function tie(a, b, kind, k, limit, yieldAt = 0, shear = 0, damping = 45) {
+    const d = parts[b].p.map((v, i) => v - parts[a].p[i]);
+    edges.push({ a, b, d, kind, k, limit, yieldAt, shear, damping });
+  }
+  mesh.links.forEach((list, a) => {
+    for (const e of list)
+      if (e.sign > 0) {
+        const type = e.kind;
+        const axle = cabin.wheels.includes(a) || cabin.wheels.includes(e.other);
+        tie(
+          a,
+          e.other,
+          ["frame", "clip", "crush", "panel", "rig"][type],
+          e.k * (type === 2 ? 45000 : type === 1 ? 9000 : 90000),
+          axle
+            ? 0.18
+            : type === 1 || type === 3
+              ? 2 * e.limit
+              : type === 4
+                ? 0.55
+                : type === 2
+                  ? 0.92
+                  : 0.65,
+          type === 2 ? e.limit : 0,
+          axle ? 0.24 : 0,
+          axle ? 280 : type === 4 ? 110 : 45,
+        );
+      }
+  });
+  const car = parts.length;
+  function cube(p, r, m, kind) {
+    return parts.push({ p, r, m, kind, box: true }) - 1;
+  }
+  // The foundation has no collision shape. Every tile has a finite, breakable mount.
+  const deck = parts.length;
+  for (let x = -6; x <= 11; x++)
+    for (let z = -3; z <= 3; z++) {
+      const i = cube([x, -0.5, z], 0.5, 110, "deck");
+      if (x > -6) tie(i, i - 7, "seam", 180000, 0.074, 0.025, 0.8, 1000);
+      if (z > -3) tie(i, i - 1, "seam", 180000, 0.074, 0.025, 0.8, 1000);
+    }
+  const wall = parts.length;
+  for (let y = 0; y < 7; y++)
+    for (let z = -5; z <= 5; z++) {
+      const post = Math.abs(z) === 5;
+      const i = cube(
+        [0, 0.2 + 0.4 * y, 0.4 * z],
+        0.2,
+        post ? 14 : 6,
+        post ? "post" : "brick",
+      );
+      if (!y)
+        tie(
+          i,
+          deck + 42 + 3 + Math.round(z * 0.4),
+          "mount",
+          post ? 185000 : 70000,
+          post ? 0.15 : 0.10,
+          post ? 0.055 : 0,
+          1,
+          230,
+        );
+      if (y)
+        tie(
+          i,
+          i - 11,
+          post ? "steel" : "mortar",
+          post ? 180000 : 74000,
+          post ? 0.25 : 0.10,
+          post ? 0.04 : 0,
+          0.72,
+          180,
+        );
+      if (z > -5) tie(i, i - 1, "mortar", 74000, 0.10, 0, 0.72, 180);
+    }
+  const props = parts.length;
+  for (let n = 0; n < 3; n++)
+    for (let j = 0; j < 8; j++) {
+      const i = cube(
+        [
+          1.45 + n * 0.42 + 0.36 * (j & 1),
+          0.18 + 0.36 * ((j >> 1) & 1),
+          (n - 1) * 1.15 + 0.36 * (j >> 2) - 0.18,
+        ],
+        0.18,
+        3,
+        "crate",
+      );
+      for (const bit of [1, 2, 4])
+        if (j & bit) tie(i, i - bit, "wood", 36000, 0.135, 0.075, 0.7, 95);
+    }
+  return { parts, edges, car, deck, wall, props, speed, cabin };
+}
+
+export function materialShader(
+  { parts, edges, cabin, wall, props, car },
+  exhaustive = false,
+  control = "normal",
+) {
+  return /* wgsl */ `
+const N=${parts.length}u;const E=${edges.length}u;const wall=${wall}u;const props=${props}u;const deck=${car}u;
+const parent=${cabin.parent}u;const child=${cabin.first}u;
+const dt=1./1920.;const scale=65536.;
+struct Body {p:vec4f,v:vec4f,rest:vec4f,reaction:vec4f,spin:vec4f}
+struct Bond {ends:vec4f,axis:vec4f,law:vec4f,log:vec4f}
+struct Counter {x:atomic<i32>,y:atomic<i32>,z:atomic<i32>,hit:atomic<i32>,tx:atomic<i32>,ty:atomic<i32>,tz:atomic<i32>,live:u32,px:atomic<i32>,py:atomic<i32>,pz:atomic<i32>,pad:u32}
+@group(0) @binding(0) var<storage,read_write> s:array<Body>;
+@group(0) @binding(1) var<storage,read_write> bonds:array<Bond>;
+@group(0) @binding(2) var<storage,read_write> sums:array<Counter>;
+@group(0) @binding(3) var<storage,read_write> bins:array<atomic<u32>>;
+@group(0) @binding(4) var<storage,read_write> logbook:array<atomic<u32>>;
+const capsules=array<vec3f,14>(${cabin.capsules.map((v) => "vec3f(" + v + ")").join(",")});
+${clippedPairs}
+fn micro(i:u32)->bool{return i>=child&&i<deck;}
+fn wheel(i:u32)->bool{return i>=191u&&i<195u;}
+fn person(i:u32)->bool{return i>=195u&&i<210u;}
+fn bin(v:vec3i)->u32{let h=vec3u(v)&vec3u(15,7,7);return h.x+16u*h.y+128u*h.z;}
+fn send(i:u32,j:vec3i){
+ atomicAdd(&sums[i].x,j.x);atomicAdd(&sums[i].y,j.y);atomicAdd(&sums[i].z,j.z);
+}
+// Split positional impulse, in kg m. The inverse-mass gather preserves
+// the pair centre of mass without turning penetration into rebound speed.
+fn separate(i:u32,f:vec3i){
+ atomicAdd(&sums[i].px,f.x);atomicAdd(&sums[i].py,f.y);atomicAdd(&sums[i].pz,f.z);
+}
+fn couple(i:u32,j:u32,f:vec3f){
+ let q=vec3i(round(f*scale));send(i,q);send(j,-q);
+}
+fn count(i:u32){atomicAdd(&logbook[i],1u);}
+fn peak(i:u32,x:f32){atomicMax(&logbook[i],bitcast<u32>(max(0.,x)));}
+fn neck(){
+ let a=s[197].p.xyz-s[196].p.xyz;let b=s[195].p.xyz-s[196].p.xyz;
+ let normal=cross(a,b);let n=normal/max(length(normal),1e-8);
+ let gh=cross(a,n)/max(dot(a,a),1e-8);let gp=cross(n,b)/max(dot(b,b),1e-8);
+ let rate=dot(gh,s[197].v.xyz-s[196].v.xyz)+dot(gp,s[195].v.xyz-s[196].v.xyz);
+ let j=-(1300.*(atan2(length(normal),dot(a,b))-2.968346987)+11.*rate)*dt;
+ couple(197u,196u,gh*j);couple(195u,196u,gp*j);
+}
+@compute @workgroup_size(128) fn evaluate(@builtin(global_invocation_id) id:vec3u){
+ let i=id.x;
+ if(i==0u){neck();}
+ if(i<N){
+ let enabled=s[i].p.w>0.; sums[i].live=select(0u,1u,enabled);
+ if(enabled){let key=bin(vec3i(floor(s[i].p.xyz)));atomicStore(&bins[1024u+i],atomicExchange(&bins[key],i+1u));}
+ }
+ if(i>=E){return;}
+ var e=bonds[i];if(e.log.x== -1.){return;}
+ let a=u32(e.ends.x);let b=u32(e.ends.y);
+ if(s[a].p.w==0.||s[b].p.w==0.){bonds[i].log.x=-1.;return;}
+ let d=s[b].p.xyz-s[a].p.xyz;let v=s[b].v.xyz-s[a].v.xyz;
+ let L=max(1e-6,length(d));let n=d/L;let rest=e.axis.w;
+ let shear=e.law.y;
+ let disp=d-e.axis.xyz;
+ let strain=select(abs(L-rest),length(disp),shear>0.)/rest;
+ e.log.y=max(e.log.y,strain);
+ if((strain>e.ends.w||(shear>0.&&e.log.z>rest*e.ends.w*2.))&&${control !== "unbreakable"}){
+ if(wheel(a)){atomicAdd(&logbook[20u+a-191u],1u);}
+ if(wheel(b)){atomicAdd(&logbook[20u+b-191u],1u);}
+ e.log.x=-1.;bonds[i].log=e.log;return;
+ }
+ let yieldAt=e.law.x;
+ var delta=select(n*(L-rest-e.log.x),disp-e.log.x*normalize(e.axis.xyz),shear>0.);
+ if(yieldAt>0.&&length(delta)>yieldAt*rest){
+ if(shear>0.){
+ let creep=delta*(.25*(1.-yieldAt*rest/length(delta)));
+ e.axis=vec4f(e.axis.xyz+creep,rest);delta-=creep;e.log.z+=length(creep);
+ }else if(L<rest+e.log.x){let change=min(.65*(rest+e.log.x-L),max(0.,.58*rest+e.log.x));
+ e.log.x-=change;e.log.z+=change;delta+=n*change;}
+ }
+ let force=e.ends.z*mix(n*dot(n,delta),delta,shear)+e.law.z*mix(n*dot(n,v),v,shear);
+ couple(a,b,force*dt);e.log.w=.5*e.ends.z*dot(delta,mix(n*dot(n,delta),delta,shear));
+ bonds[i]=e;
+}
+// Normal points from A to B. Signed interior response uses the nearest face.
+fn box(a:vec3f,h:f32,b:vec3f,r:f32,square:bool)->vec4f{
+ let d=b-a;
+ if(!square){
+ let v=d-clamp(d,vec3f(-h),vec3f(h));let l=length(v);
+ if(l>1e-7){return vec4f(v/l,r-l);}
+ }
+ let q=abs(d);var k=select(1u,0u,q.x>q.y);if(q.z>q[k]){k=2u;}
+ var n=vec3f(0);n[k]=select(-1.,1.,d[k]>=0.);return vec4f(n,h+r-q[k]);
+}
+fn shape(i:u32,a:vec3f,r:f32,b:vec3f,t:f32,square:bool)->vec4f{
+ if(i>=deck){return box(a,r,b,t,square);}
+ if(micro(i)){
+ let side=orientation(i-child);
+ let d=(b-a)*side+vec3f(r);
+ // The closest point in a cube to the octant origin must be in the positive halfspaces.
+ if(square){
+ let hi=d+vec3f(t);let lo=max(vec3f(0),d-vec3f(t));
+ if(any(hi<=vec3f(0))||length(lo)>=2.*r){return vec4f(0);}
+ var best=vec4f(lo/max(1e-7,length(lo)),2.*r-length(lo));
+ if(all(lo==vec3f(0))){best=vec4f(1.,0.,0.,2.*r-(d.x-t));
+ for(var k=1u;k<3u;k++){if(2.*r-(d[k]-t)<best.w){best=vec4f(0,0,0,2.*r-(d[k]-t));best[k]=1.;}}}
+ for(var k=0u;k<3u;k++){if(hi[k]<best.w){best=vec4f(0,0,0,hi[k]);best[k]=-1.;}}
+ return vec4f(side*best.xyz,best.w);
+ }
+ let p=max(d,vec3f(0));let diff=d-p*min(1.,2.*r/max(length(p),1e-7));
+ if(length(diff)>1e-7){return vec4f(side*normalize(diff),t-length(diff));}
+ var best=vec4f(d/max(length(d),1e-7),2.*r-length(d));
+ for(var k=0u;k<3u;k++){if(d[k]<best.w){best=vec4f(0,0,0,d[k]);best[k]=-1.;}}
+ return vec4f(side*best.xyz,t+best.w);
+ }
+ if(square){let q=box(b,t,a,r,false);return vec4f(-q.xyz,q.w);}
+ let d=b-a;let l=length(d);
+ return vec4f(d/max(l,1e-8),t+r-l);
+}
+fn wallCell(i:u32)->bool{return i>=wall&&i<props;}
+fn contact(i:u32,j:u32){
+ if(j<=i||sums[j].live==0u){return;}
+ // A fully detached wheel is a separate contact body.
+ if(i<195u&&j<195u&&!(wheel(j)&&atomicLoad(&logbook[20u+j-191u])==4u)){return;}
+ if(person(i)&&person(j)){return;}
+ if(i>=deck&&j<wall&&s[i].reaction.w==0.&&s[j].reaction.w==0.){return;}
+ let a=s[i];let b=s[j];let r=a.v.w;let t=b.v.w;
+ if(any(abs(b.p.xyz-a.p.xyz)>vec3f(r+t))){return;}
+ var q=shape(i,a.p.xyz,r,b.p.xyz,t,j>=deck);
+ if(micro(j)){
+ if(micro(i)){q=clippedPair(a.p.xyz,b.p.xyz,r,i-child,j-child);}
+ else{q=shape(j,b.p.xyz,t,a.p.xyz,r,false);q=vec4f(-q.xyz,q.w);}
+ }
+ if(q.w<=0.){return;}
+ if(i<deck&&wallCell(j)&&${control === "ghost"}){return;}
+ let n=q.xyz;
+ let velocity=b.v.xyz-a.v.xyz;
+ let inv=1./a.p.w+1./b.p.w;
+ if(micro(i)||micro(j)){
+ peak(10u,q.w);
+ if(q.w>.002){
+ let correction=vec3i(round(n*(.38*(q.w-.002)/inv*1048576.)));
+ separate(i,-correction);separate(j,correction);
+ }
+ }
+ let vn=dot(velocity,n);
+ let mag=.67*max(0.,min(9.,.21*q.w/dt)-vn)/inv;
+ if(mag<=0.){return;}
+ var impulse=n*mag;
+ if(wheel(i)){
+ let slip=velocity-n*vn-cross(a.spin.xyz,n*r);
+ let friction=slip*min(.6*mag/max(length(slip),1e-7),1./(inv+2.5/a.p.w));
+ impulse-=friction;
+ let torque=vec3i(round(cross(r*n,friction)*scale));
+ atomicAdd(&sums[i].tx,torque.x);atomicAdd(&sums[i].ty,torque.y);atomicAdd(&sums[i].tz,torque.z);
+ }else{
+ let slip=velocity-n*vn;impulse-=slip*min(.26*mag/max(length(slip),1e-7),.24/inv);
+ }
+ couple(j,i,impulse);
+ if(i<deck&&wallCell(j)){
+ count(0u);peak(8u,q.w);atomicAdd(&logbook[16],u32(mag*1024.));
+ if(i==parent){atomicMax(&sums[i].hit,i32(mag*scale));}
+ if(person(i)){count(5u);}
+ }
+ if(wallCell(i)&&j>=props){count(1u);}
+ if(i<deck&&j>=deck&&j<wall){count(2u);}
+ if(person(j)||person(i)){count(3u);peak(9u,q.w);}
+ if(micro(i)||micro(j)){count(4u);}
+ if(i>=deck&&j>=wall){peak(11u,q.w);}
+}
+@compute @workgroup_size(64) fn exchange(@builtin(global_invocation_id) id:vec3u){
+ let i=id.x;if(i>=N||sums[i].live==0u){return;}
+ let x=s[i].p.xyz;let r=s[i].v.w;
+ ${
+   exhaustive
+     ? `for(var j=i+1u;j<N;j++){contact(i,j);}`
+     : `
+ // Radius <= .5. Even on the bin seam every possible centre is within the inclusive range.
+ let l=vec3i(floor(x-vec3f(r+.50001)));let h=vec3i(floor(x+vec3f(r+.50001)));
+ for(var z=l.z;z<=h.z;z++){for(var y=l.y;y<=h.y;y++){for(var k=l.x;k<=h.x;k++){
+ var key=atomicLoad(&bins[bin(vec3i(k,y,z))]);
+ while(key!=0u){let j=key-1u;contact(i,j);key=atomicLoad(&bins[1024u+j]);}
+ }}}
+ `
+ }
+ if(person(i)||wheel(i)){return;}
+ for(var k=0u;k<14u;k++){
+ let link=capsules[k];let a=u32(link.x);let b=u32(link.y);
+ let p=s[a].p.xyz;let v=s[b].p.xyz-p;
+ let u=dot(x-p,v)/max(dot(v,v),1e-8);
+ if(u<=0.||u>=1.){continue;}
+ let c=p+u*v;
+ if(any(abs(x-c)>vec3f(r+link.z))){continue;}
+ let q=shape(i,x,r,c,link.z,false);
+ if(q.w<=0.){continue;}
+ let rel=mix(s[a].v.xyz,s[b].v.xyz,u)-s[i].v.xyz;
+ let inv=1./s[i].p.w+(1.-u)*(1.-u)/s[a].p.w+u*u/s[b].p.w;
+ let f=q.xyz*(.7*max(0.,.18*q.w/dt-dot(q.xyz,rel))/inv);
+ if(any(f!=vec3f(0))){couple(a,i,f*(1.-u));couple(b,i,f*u);count(6u);peak(12u,q.w);}
+ }
+}
+@compute @workgroup_size(128) fn advance(@builtin(global_invocation_id) id:vec3u){
+ let i=id.x;
+ if(i<1024u){atomicStore(&bins[i],0u);}
+ if(i>=N||sums[i].live==0u){return;}
+ var a=s[i];let m=a.p.w;
+ let j=vec3f(vec3i(atomicExchange(&sums[i].x,0),atomicExchange(&sums[i].y,0),atomicExchange(&sums[i].z,0)))/scale;
+ var ext=vec3f(0);
+ if(i>=deck&&i<wall&&a.reaction.w==0.){
+ let def=a.p.xyz-a.rest.xyz;
+ ext=dt*(-360000.*def-4500.*a.v.xyz);
+ if(length(def)>.066&&${control !== "unbreakable"}){a.reaction.w=1.;ext=vec3f(0);}
+ }
+ a.reaction=vec4f(a.reaction.xyz+ext,a.reaction.w);
+ var v=a.v.xyz+(j+ext)/m;v.y-=9.81*dt;
+ peak(13u,length(v)*dt);
+ if(wheel(i)){
+ let torque=vec3f(vec3i(atomicExchange(&sums[i].tx,0),atomicExchange(&sums[i].ty,0),atomicExchange(&sums[i].tz,0)))/scale;
+ let w=a.spin.xyz+torque/(.4*m*a.v.w*a.v.w);
+ a.spin=vec4f(w,a.spin.w+w.z*dt);
+ }
+ let projection=vec3f(vec3i(atomicExchange(&sums[i].px,0),atomicExchange(&sums[i].py,0),atomicExchange(&sums[i].pz,0)))/(1048576.*m);
+ peak(13u,length(v*dt+projection));
+ a.p=vec4f(a.p.xyz+v*dt+projection,m);a.v=vec4f(v,a.v.w);
+ if(i==parent&&atomicExchange(&sums[i].hit,0)>i32(m*5.*scale)){
+ // All eight dormant slots return above via the frozen eligibility snapshot.
+ for(var k=0u;k<8u;k++){
+ let h=child+k;let r=.5*a.v.w;
+ s[h].p=vec4f(a.p.xyz+r*orientation(k),m/8.);
+ s[h].v=vec4f(v,r);
+ }
+ a.p.w=0.;
+ }
+ s[i]=a;
+}
+`;
+}
+export function yardInput({ parts, edges, speed, car }) {
+  const state = new Float32Array(parts.length * stride),
+    links = new Float32Array(edges.length * 16);
+  parts.forEach(({ p, m, r, kind }, i) =>
+    state.set(
+      [
+        ...p,
+        kind === "child" ? 0 : m,
+        i < car ? speed : 0,
+        0,
+        0,
+        r,
+        ...p,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        kind === "wheel" ? -speed / r : 0,
+        0,
+      ],
+      stride * i,
+    ),
+  );
+  edges.forEach(({ a, b, k, d, limit, yieldAt, shear, damping }, i) =>
+    links.set(
+      [a, b, k, limit, ...d, Math.hypot(...d), yieldAt, shear, damping, 0],
+      16 * i,
+    ),
+  );
+  return { state, links };
+}
+
+export async function captureMaterialYard({
+  speed = 12,
+  exhaustive = false,
+  control = "normal",
+  benchmark = false,
+} = {}) {
+  if (!["normal", "ghost", "unbreakable"].includes(control))
+    throw RangeError("Unknown control");
+  const model = materialYard(speed),
+    { parts, edges } = model;
+  const { device: d, details: adapter } = await requestSceneDevice(benchmark);
+  const { state, links } = yardInput(model);
+  const N = parts.length,
+    E = edges.length;
+  try {
+    const module = d.createShaderModule({
+      code: materialShader(model, exhaustive, control),
+    });
+    const errors = (await module.getCompilationInfo()).messages.filter(
+      (x) => x.type === "error",
+    );
+    if (errors.length)
+      throw Error(errors.map((x) => x.lineNum + " " + x.message).join("\n"));
+    const B = globalThis.GPUBufferUsage,
+      M = globalThis.GPUMapMode;
+    const buf = (size, usage) => d.createBuffer({ size, usage });
+    const buffers = [
+      state.byteLength,
+      links.byteLength,
+      N * 48,
+      (1024 + N) * 4,
+      128,
+    ].map((n) => buf(n, B.STORAGE | B.COPY_SRC | B.COPY_DST));
+    const groupLayout = d.createBindGroupLayout({
+      entries: buffers.map((_, binding) => ({
+        binding,
+        visibility: globalThis.GPUShaderStage.COMPUTE,
+        buffer: { type: "storage" },
+      })),
+    });
+    const layout = d.createPipelineLayout({ bindGroupLayouts: [groupLayout] });
+    const group = d.createBindGroup({
+      layout: groupLayout,
+      entries: buffers.map((buffer, binding) => ({
+        binding,
+        resource: { buffer },
+      })),
+    });
+    const pipes = await Promise.all(
+      ["evaluate", "exchange", "advance"].map((entryPoint) =>
+        d.createComputePipelineAsync({
+          layout,
+          compute: { module, entryPoint },
+        }),
+      ),
+    );
+    const groups = [
+      Math.ceil(Math.max(N, E) / 128),
+      Math.ceil(N / 64),
+      Math.ceil(Math.max(1024, N) / 128),
+    ];
+    const bytes = state.byteLength + links.byteLength + 128;
+    const stage = buf(bytes, B.MAP_READ | B.COPY_DST);
+    const query = d.features.has("timestamp-query")
+      ? d.createQuerySet({ type: "timestamp", count: 2 })
+      : null;
+    const resolve = query && buf(16, B.QUERY_RESOLVE | B.COPY_SRC),
+      read = query && buf(16, B.MAP_READ | B.COPY_DST);
+    const rows = [],
+      poses = [],
+      timings = [];
+    const reset = () => {
+      d.queue.writeBuffer(buffers[0], 0, state);
+      d.queue.writeBuffer(buffers[1], 0, links);
+      d.queue.writeBuffer(buffers[4], 0, new Uint32Array(32));
+    };
+    reset();
+    const snap = async (frame) => {
+      const e = d.createCommandEncoder();
+      let offset = 0;
+      for (const b of [buffers[0], buffers[1], buffers[4]]) {
+        e.copyBufferToBuffer(b, 0, stage, offset, b.size);
+        offset += b.size;
+      }
+      d.queue.submit([e.finish()]);
+      await stage.mapAsync(M.READ);
+      const raw = stage.getMappedRange().slice();
+      stage.unmap();
+      const floats = new Float32Array(raw),
+        words = new Uint32Array(raw, bytes - 128);
+      const record = inspectYard(model, frame, floats, words);
+      rows.push(record.row);
+      if (!benchmark) poses.push(record.pose);
+      if (frame === frames)
+        return Array.from(
+          new Uint8Array(await crypto.subtle.digest("SHA-256", raw)),
+          (x) => x.toString(16).padStart(2, "0"),
+        ).join("");
+    };
+    if (!benchmark) await snap(0);
+    let digest;
+    for (let frame = benchmark ? -9 : 1; frame <= frames; frame++) {
+      if (frame === 1 && benchmark) reset();
+      const t = performance.now(),
+        e = d.createCommandEncoder();
+      const pass = e.beginComputePass(
+        query
+          ? {
+              timestampWrites: {
+                querySet: query,
+                beginningOfPassWriteIndex: 0,
+                endOfPassWriteIndex: 1,
+              },
+            }
+          : {},
+      );
+      pass.setBindGroup(0, group);
+      for (let k = 0; k < 32; k++)
+        for (let j = 0; j < 3; j++) {
+          pass.setPipeline(pipes[j]);
+          pass.dispatchWorkgroups(groups[j]);
+        }
+      pass.end();
+      if (query) {
+        e.resolveQuerySet(query, 0, 2, resolve, 0);
+        e.copyBufferToBuffer(resolve, 0, read, 0, 16);
+      }
+      d.queue.submit([e.finish()]);
+      const t1 = performance.now();
+      if (benchmark) {
+        await d.queue.onSubmittedWorkDone();
+        const end = performance.now();
+        let gpu = null;
+        if (query) {
+          await read.mapAsync(M.READ);
+          const stamp = new BigUint64Array(read.getMappedRange());
+          gpu = Number(stamp[1] - stamp[0]) / 1e6;
+          read.unmap();
+        }
+        if (frame > 0)
+          timings.push({ frame, wall: end - t, submit: t1 - t, gpu });
+      }
+      if (!benchmark || frame === frames) digest = await snap(frame);
+    }
+    const summary = rows.at(-1);
+    qualifyYard(summary);
+    auditYardRows(model, rows);
+    const timing = benchmark
+      ? {
+          wall: distribution(timings.map((t) => t.wall)),
+          gpu: distribution(timings.map((t) => t.gpu)),
+          submit: distribution(timings.map((t) => t.submit)),
+        }
+      : null;
+    return {
+      timing,
+      adapter,
+      model,
+      rows,
+      poses,
+      timings,
+      digest,
+      summary,
+      dispatches: 96,
+      workgroups: 32 * groups.reduce((a, b) => a + b, 0),
+    };
+  } finally {
+    d.destroy();
+  }
+}
+export function qualifyYard(row) {
+  if (!row.hits) throw Error("Missing wall contact");
+  if (row.speed === 12 && !row.broken) throw Error("Missing fracture");
+  if (row.speed === 1.5 && (row.broken || row.free || row.anchors))
+    throw Error("Gentle impact broke the structure");
+  if (
+    row.speed === 12 &&
+    !(
+      row.debris &&
+      row.free &&
+      row.yielded &&
+      row.children &&
+      row.capsules &&
+      row.counts.mount &&
+      row.counts.mortar
+    )
+  )
+    throw Error("Incomplete load path " + JSON.stringify(row));
+  if (
+    !row.deck ||
+    !row.normalImpulse ||
+    !row.flex ||
+    Math.abs(row.reaction[0]) < 1
+  )
+    throw Error("Missing support reaction");
+}
+export function auditYardRows(model, rows) {
+  const mass = model.parts.reduce(
+    (n, b) => n + (b.kind === "child" ? 0 : b.m),
+    0,
+  );
+  for (const row of rows) {
+    if (
+      ![
+        row.mass,
+        row.energy,
+        row.momentum,
+        row.violation,
+        row.escape,
+        ...row.peak,
+      ].every(Number.isFinite)
+    )
+      throw Error("Invalid material sample");
+    if (
+      Math.abs(row.mass - mass) > 0.0001 ||
+      row.energy > 1.02 ||
+      row.momentum > 0.003
+    )
+      throw Error("Balance failure " + JSON.stringify(row));
+    if (
+      row.escape > 0 ||
+      row.violation > 0 ||
+      row.peak[0] > 0.04 ||
+      row.peak[2] > 0.04 ||
+      row.peak[5] > 0.05
+    )
+      throw Error("Contact or rig failure " + JSON.stringify(row));
+  }
+}
+export function inspectYard(
+  { parts, edges, speed, deck, wall, props, cabin },
+  frame,
+  f,
+  w,
+) {
+  if (!f.every(Number.isFinite)) throw Error("Non-finite state");
+  const detached = new Set(),
+    xyz = [],
+    spin = [],
+    failed = [],
+    p = [0, 0, 0],
+    ext = [0, 0, 0];
+  let mass = 0,
+    initial = 0,
+    energy = 0,
+    elastic = 0,
+    flex = 0,
+    deflection = 0,
+    broken = 0,
+    yielded = 0,
+    anchors = 0;
+  for (const [i, b] of parts.entries()) {
+    const k = i * stride,
+      m = f[k + 3];
+    xyz.push(...f.slice(k, k + 3));
+    if (b.kind === "wheel") spin.push(f[k + 19]);
+    if (b.kind !== "child" && i < deck) initial += b.m;
+    if (!m) continue;
+    mass += m;
+    energy += 9.81 * m * (f[k + 1] - b.p[1]);
+    for (let j = 0; j < 3; j++) {
+      const v = f[k + 4 + j];
+      p[j] += m * v;
+      ext[j] += f[k + 12 + j];
+      energy += 0.5 * m * v * v + 0.2 * m * b.r * b.r * f[k + 16 + j] ** 2;
+    }
+    if (i >= deck && i < wall) {
+      anchors += f[k + 15];
+      if (f[k + 15]) detached.add(i);
+      flex = Math.max(flex, Math.abs(f[k + 1] - b.p[1]));
+      if (!f[k + 15])
+        elastic += 180000 * Math.hypot(...b.p.map((x, j) => x - f[k + j])) ** 2;
+    }
+    if (i >= wall && i < props)
+      deflection = Math.max(deflection, Math.abs(f[k]));
+  }
+  const counts = {};
+  for (const [i, e] of edges.entries()) {
+    const k = parts.length * stride + i * 16 + 12;
+    if (f[k] === -1) {
+      failed.push(i);
+      counts[e.kind] = (counts[e.kind] ?? 0) + 1;
+      if (e.kind === "mount" || e.kind === "mortar" || e.kind === "steel")
+        broken++;
+    } else elastic += f[k + 3];
+    if (e.kind === "steel" && f[k + 2] > 0) yielded++;
+  }
+  const pos = (i) => xyz.slice(i * 3, i * 3 + 3);
+  const sub = (i, j) => pos(i).map((v, k) => v - xyz[3 * j + k]);
+  const unit = (v) => v.map((x) => x / Math.hypot(...v));
+  const dot = (a, b) => a.reduce((s, x, k) => s + x * b[k], 0);
+  let violation = 0,
+    escape = 0;
+  for (const {
+    ids: [a, b, c],
+    min,
+    max,
+  } of cabin.angles) {
+    const angle =
+      (Math.acos(
+        Math.min(1, Math.max(-1, dot(unit(sub(a, b)), unit(sub(c, b))))),
+      ) *
+        180) /
+      Math.PI;
+    violation = Math.max(violation, min - angle, angle - max);
+  }
+  const C = cabin.planes;
+  const cross = (a, b) =>
+    a.map(
+      (_, i) =>
+        a[(i + 1) % 3] * b[(i + 2) % 3] - a[(i + 2) % 3] * b[(i + 1) % 3],
+    );
+  const X = unit(sub(C.axisX[1], C.axisX[0])),
+    Y = unit(cross(sub(C.axisZ[1], C.axisZ[0]), X)),
+    Z = cross(X, Y);
+  for (const [i, n, direction] of [
+    [C.front, X, 1],
+    [C.rear, X, -1],
+    [C.roof, Y, 1],
+    [C.floor, Y, -1],
+    [C.right, Z, 1],
+    [C.left, Z, -1],
+  ]) {
+    for (let j = 195; j < 210; j++)
+      escape = Math.max(
+        escape,
+        direction * dot(sub(j, i), n) + parts[j].r - parts[i].r,
+      );
+  }
+  const momentum =
+    Math.hypot(
+      p[0] - initial * speed - ext[0],
+      p[1] + (mass * 9.81 * frame) / 60 - ext[1],
+      p[2] - ext[2],
+    ) /
+    (initial * speed);
+  const peak = new Float32Array(w.buffer, w.byteOffset + 32, 6);
+  return {
+    row: {
+      free: freeBlocks({ deck, wall, props, edges }, failed, detached),
+      frame,
+      speed,
+      mass,
+      momentum,
+      energy: (energy + elastic) / (0.5 * (initial + 4.8) * speed * speed),
+      reaction: ext,
+      flex,
+      deflection,
+      broken,
+      yielded,
+      anchors,
+      counts,
+      hits: w[0],
+      debris: w[1],
+      deck: w[2],
+      nodes: w[3],
+      children: w[4],
+      passengerWall: w[5],
+      capsules: w[6],
+      peak: Array.from(peak),
+      normalImpulse: w[16] / 1024,
+      violation,
+      escape,
+    },
+    pose: { xyz, spin, failed, split: !f[cabin.parent * stride + 3] },
+  };
+}
+
+// Count actual connected load paths to surviving mounts. A broken seam
+// alone cannot establish that a brick is loose.
+export function freeBlocks(model, failed, detached) {
+  const { deck, wall, props, edges } = model;
+  const attached = new Set();
+  for (let i = deck; i < wall; i++) if (!detached.has(i)) attached.add(i);
+  const gone = new Set(failed),
+    adj = Array.from({ length: props }, () => []);
+  edges.forEach(({ a, b }, id) => {
+    if (a < deck || b < deck || a >= props || b >= props || gone.has(id))
+      return;
+    adj[a].push(b);
+    adj[b].push(a);
+  });
+  for (const i of attached) for (const j of adj[i]) attached.add(j);
+  let free = 0;
+  for (let i = wall; i < props; i++) if (!attached.has(i)) free++;
+  return free;
+}
+function distribution(samples) {
+  if (samples.some((x) => x === null)) return null;
+  samples.sort((a, b) => a - b);
+  return {
+    median: (samples[59] + samples[60]) / 2,
+    p95: samples[113],
+    max: samples[119],
+  };
+}
+
+export function compareMaterialYard(a, b) {
+  if (
+    a.summary.speed !== b.summary.speed ||
+    a.digest !== b.digest ||
+    JSON.stringify(a.summary) !== JSON.stringify(b.summary)
+  )
+    throw Error("Different final world");
+  if (
+    a.poses.length &&
+    b.poses.length &&
+    (JSON.stringify(a.poses) !== JSON.stringify(b.poses) ||
+      JSON.stringify(a.rows) !== JSON.stringify(b.rows))
+  )
+    throw Error("Transient contact mismatch");
+  return true;
+}
+export function verifyYardRamp(results) {
+  if (
+    results.length !== 3 ||
+    results.some(
+      (r, i) =>
+        r.summary.speed !== [1.5, 6, 12][i] ||
+        r.rows.length !== 121 ||
+        r.poses.length !== 121,
+    )
+  )
+    throw Error("Need three mapped impacts");
+  const [a, b, c] = results.map((r) => r.summary);
+  for (const r of results) {
+    qualifyYard(r.summary);
+    if (
+      JSON.stringify(r.model.parts) !==
+        JSON.stringify(results[0].model.parts) ||
+      JSON.stringify(r.model.edges) !== JSON.stringify(results[0].model.edges)
+    )
+      throw Error("Geometry changed");
+  }
+  if (!(
+    a.broken <= b.broken &&
+    b.broken < c.broken &&
+    a.normalImpulse < b.normalImpulse &&
+    b.normalImpulse < c.normalImpulse
+  ))
+    throw Error("Load progression");
+  return true;
+}
+
+// Independent swept 50 mm probe across the original wall footprint. A clear
+// path excludes the entire conservative bounding cube of every live body.
+export function verifyYardOpening({ model, poses }) {
+  const { parts, wall, props, cabin } = model;
+  if (poses.length !== 121) throw Error("Need a captured world");
+  function trace(pose, y, z) {
+    const out = [];
+    parts.forEach(({ p, r, box }, i) => {
+      if (
+        (i === cabin.parent && pose.split) ||
+        (i >= cabin.first && i < model.deck && !pose.split)
+      )
+        return;
+      const [x, h, d] = pose.xyz.slice(i * 3, i * 3 + 3);
+      if (
+        Math.abs(x) > 0.5 + r + 0.025 ||
+        Math.abs(h - y) > r + 0.025 ||
+        Math.abs(d - z) > r + 0.025
+      )
+        return;
+      out.push(i);
+    });
+    return out;
+  }
+  for (let f = 120; f > 0; f--) {
+    const pose = poses[f];
+    for (let i = wall; i < props; i++) {
+      const [, y, z] = parts[i].p;
+      if (
+        parts[i].kind !== "brick" ||
+        trace(pose, y, z).length ||
+        !trace(poses[0], y, z).includes(i)
+      )
+        continue;
+      for (let j = wall; j < props; j++) {
+        const [, h, d] = parts[j].p;
+        if (h !== y || Math.abs(z - d) > 2.5 || !trace(pose, h, d).includes(j))
+          continue;
+        if (parts[j].kind !== "post" || !trace(poses[0], h, d).includes(j))
+          continue;
+        return {
+          frame: f,
+          y,
+          z,
+          occupiedBefore: i,
+          occupiedAfter: null,
+          retainedPost: j,
+          retainedZ: d,
+        };
+      }
+    }
+  }
+  throw Error("No verified opening next to a retained post");
+}

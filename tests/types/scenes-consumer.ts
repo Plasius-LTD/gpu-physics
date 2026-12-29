@@ -93,3 +93,5 @@ async function proofSparks(scene:C5WorldRecording){
  return [await verifyImpactSparks(scene),await benchmarkImpactSparks(scene,{capacity:100000})];
 }
 void proofSparks;
+import {captureMaterialYard} from "@plasius/gpu-physics/scenes";
+void captureMaterialYard({speed:12}).then(result=>result.summary.deflection);

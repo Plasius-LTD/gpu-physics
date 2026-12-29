@@ -192,3 +192,16 @@ surface integration in the 3D qualification scene. Leave its published
 worker bindings and the renderer unchanged. Keep all particle updates and
 instancing on WebGPU. The software display diagnostic can transfer a finished
 image when the adapter cannot present a swapchain.
+
+### Finite impact yard, Task #48 and draft PR #49
+
+The chamber, platen and spark replay are fixed-boundary **regression fixtures**.
+They intentionally isolate contacts and offer no evidence about wall strength.
+For the material yard, reuse the C5 cabin, canonical bonds, subdivision topology,
+occupant restraints and clipped geometry. Add a finite tiled deck, masonry wall,
+steel posts and three breakable crates in a single opt-in world. External support
+enters through breakable foundation springs only. Recompute body candidates
+each microstep because even an apparently inactive tile can transmit stress.
+No scene-wide sleeping rule or hidden ground plane. Keep the installed public
+scenes entry, inherited rollout decision and package-only validation boundary.
+No new runtime capability, flag, dependency, remote service or release policy.

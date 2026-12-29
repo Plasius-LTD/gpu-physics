@@ -7,6 +7,7 @@
 - Added baseline tests and migration documentation.
 
 ## [Unreleased]
+- Add a finite, breakable material yard with an impact ramp, GPU telemetry and captured replay (#48). Keep the earlier fixed-platen scenes as regression controls.
 - Add opt-in collision-driven 3D spark replay, signed bounce probes and resident particle benchmarks for the impact yard (#48).
 - Add one shared impact yard with two rolling target racks, reciprocal GPU contact witnesses and interactive replay (#48).
 - Qualify a separate predicted clipped contact with independent pre-step geometry, replay and grid timing (#48).

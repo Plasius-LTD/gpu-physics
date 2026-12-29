@@ -518,3 +518,18 @@ try {
   sparks.close();
 }
 ```
+
+### Finite impact yard (draft, opt-in)
+
+The [material yard](docs/design/material-yard.md) uses a yielding deck and
+breakable posts, wall and crates. The existing fixed platen and spark scenes
+remain controlled regression tests. Run this in a secure WebGPU browser with
+the **candidate** installed.
+
+```js
+import { captureMaterialYard, verifyYardRamp } from "@plasius/gpu-physics/scenes";
+const shots = [];
+for (const speed of [1.5, 6, 12]) shots.push(await captureMaterialYard({ speed }));
+verifyYardRamp(shots);
+console.table(shots.map(({ summary }) => summary));
+```
