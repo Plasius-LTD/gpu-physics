@@ -543,3 +543,20 @@ In the material yard, `striped:true` selects an experimental spatial search.
 `masonry:true, anyImpact:true` applies the pressure test to any incident
 body. For the separate falling-block test add `speed:1.5, striker:true`.
 The original search and vehicle-only reference remain available.
+
+### Vehicle stability before contact
+
+In the [material yard](docs/design/material-yard.md), select **Elastic bracing**
+and **Gravity**, **Roll** or **Top brick**. Use **Side cutaway** to see the
+occupant. The original and wheel-only variants isolate the effect of bracing.
+The API defaults to the previous vehicle for reproducibility. This example
+uses a physical WebGPU device when one is available.
+
+```js
+import { captureMaterialYard, verifySupport } from "@plasius/gpu-physics/scenes";
+const trace = await captureMaterialYard({
+  speed: 1.5, masonry: true, anyImpact: true, striped: true,
+  support: "braced", trial: "rest"
+});
+console.log(verifySupport(trace));
+```

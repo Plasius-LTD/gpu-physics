@@ -101,3 +101,5 @@ import { verifyMasonry } from "@plasius/gpu-physics/scenes";
 void captureMaterialYard({speed:12,masonry:true}).then(verifyMasonry);
 import {verifyBrickStrike} from "@plasius/gpu-physics/scenes";
 void captureMaterialYard({speed:1.5,masonry:true,striped:true,anyImpact:true,striker:true}).then(verifyBrickStrike);
+import {assessSupport, verifySupport} from "@plasius/gpu-physics/scenes";
+void captureMaterialYard({speed:1.5,masonry:true,striped:true,anyImpact:true,support:"braced",trial:"rest"}).then(r=>[assessSupport(r).maximum.panel,verifySupport(r).jitter]);

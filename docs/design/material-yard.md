@@ -192,3 +192,55 @@ independently accumulated impulse divided by the 0.04 m² patch and step.
 The striker's later net x momentum change also includes contact with rubble.
 The cube is a test load. This fixture does not model fragment spin or
 calibrated fracture mechanics.
+
+### AG · Vehicle support and recovery
+
+The original suspension started with 20 mm of air below each tyre. Several
+flat frame, panel and harness links resisted extension while allowing large
+sideways motion. Use `support: "seated"` to isolate the tyre gap. The mesh
+rebuilds link rest vectors with each wheel tangent to the finite deck.
+`"braced"` also adds finite transverse resistance and damping to chassis,
+clip, panel and selected harness and limb links. The two seat contact cells
+have 35 mm of extra padding with over 4 mm clearance from the nearest thigh
+capsule at rest. Stiffening the entire rig made the occupant move too little
+to exercise capsule contacts. The final fixture keeps compliant harness and
+limb response. There are no world pins on the car, velocity resets or hidden
+warm-up frames in the recordings. The initial stiff cage transferred excessive load to the
+wall in the gentle control. The axial crush rails now use half the previous
+spring rate across all trials to allow a longer stopping stroke. Their yield
+strain, damping and fracture limits are unchanged. The existing deck springs,
+mortar and brick laws and passenger checks stay in force.
+
+These are small-displacement springs using the original material axes in
+the yard's axis-aligned frame. They resist large whole-body rotations too.
+This is a straight-line fixture with illustrative parameters, unsuitable for
+calibrated rollover or injury predictions. The changes alter the impact
+trajectory. Compare each variant to its own exhaustive solve.
+
+For a mapped masonry capture use the gentle input (1.5 m/s) and select
+`trial`. The following probes override the initial incident velocity.
+
+- `rest` releases everything under gravity for four seconds.
+- `roll` starts the vehicle 1.4 m farther back with rolling wheel spin at
+  0.6 m/s for two seconds. Include coasting losses in the recorded travel.
+- `pulse` applies 3.6 N s to the upper central 6 kg brick at rest. The
+  largest lateral wall offset must exceed 0.1 mm and recover by over 80%.
+- `impact` is the default. Use `assessApproach` to measure displacement
+  relative to chassis cell zero up to the last recorded frame before wall
+  contact. Repeat at 1.5, 6 and 12 m/s and verify the opening and load ramp.
+
+`assessSupport` reports SI peaks from every 60 Hz sample, including initial
+settling. Jitter is maximum vertical frame displacement over the final 30
+samples. Kinetic telemetry uses translational velocity relative to nominal
+travel. Mechanical energy includes spin, spring storage and gravitational
+change relative to the initial pose and can become negative as energy
+dissipates. For stationary probes the normalized balance uses a 1 m/s
+reference and the pulse impulse is accounted separately. Long probes carry
+whole 64 N s units of vertical foundation impulse in the otherwise unused
+deck spin angle to preserve small increments. This changes accounting only.
+`verifySupport` checks panel/chassis motion within 55 mm, passenger motion
+within 60 mm, frame/rig/clip vector error within 20 mm, mortar within 10 mm,
+late jitter within 3 mm (1 mm for wall and deck), final travel within 40 mm,
+late vertical speed within 0.12 m/s, no energy rise above 0.05 J and no
+permanent set, damage or failure. No substep trajectory guarantee is inferred
+from recorded poses. The solver still uses 16 microsteps per 120 Hz tick.

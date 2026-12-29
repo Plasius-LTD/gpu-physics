@@ -9,7 +9,10 @@ export function materialYard(
   overload = false,
   masonry = false,
   striker = false,
+  support = "original",
 ) {
+  if (!["original", "seated", "braced"].includes(support))
+    throw RangeError("Unknown support model");
   if (![1.5, 6, 12].includes(speed))
     throw RangeError("Use approach speed 1.5, 6 or 12");
   const mesh = impactMesh(true, { split: true }),
@@ -30,6 +33,10 @@ export function materialYard(
               : material,
     box: false,
   }));
+  // Rebuild the rest axes with tyres tangent to the surface. All component
+  // masses, tyre radii, wheel spin, deck springs and link limits are retained.
+  if (support !== "original")
+    for (const i of cabin.wheels) parts[i].p[1] = parts[i].r;
   const edges = [];
   function tie(a, b, kind, k, limit, yieldAt = 0, shear = 0, damping = 45) {
     const d = parts[b].p.map((v, i) => v - parts[a].p[i]);
@@ -60,6 +67,46 @@ export function materialYard(
         );
       }
   });
+  if (support === "braced")
+    for (const e of edges) {
+      // Finite shear in the material axes, consistent with this yard's
+      // axis-aligned cells. Limbs remain articulated. Keep the crush rails
+      // axial and compliant so the stiffened cage can decelerate over a
+      // longer stroke. Keep their yield strain, failure limit and damping.
+      // This is one material across all speeds, with no world pins.
+      if (e.kind === "crush") {
+        e.k *= 0.5;
+        continue;
+      }
+      const seat = e.kind === "rig" && (e.b < 195 || e.a < 195);
+      const limb = e.kind === "rig" && e.k < 100000 && !seat;
+      if (e.kind === "rig" && !seat && !limb) continue;
+      if (e.kind === "frame") {
+        e.k *= 2.4;
+        e.shear = 0.55;
+        e.damping = 210;
+      }
+      if (e.kind === "panel") {
+        e.shear = 0.48;
+        e.damping = 135;
+      }
+      if (e.kind === "clip") {
+        e.k *= 2;
+        e.shear = 0.6;
+        e.damping = 120;
+      }
+      if (seat) {
+        e.shear = 0.055;
+        e.damping = 120;
+      }
+      if (limb) {
+        e.shear = 0.009;
+        e.damping = 110;
+      }
+    }
+  // 35 mm of compliant seat padding. The closest thigh capsule at
+  // rest retains 4.26 mm of clearance above the enlarged contact surface.
+  if (support === "braced") for (const i of [99, 100]) parts[i].r += 0.035;
   const car = parts.length;
   function cube(p, r, m, kind) {
     return parts.push({ p, r, m, kind, box: true }) - 1;
@@ -216,7 +263,7 @@ export function materialYard(
 }
 
 export function materialShader(
-  { parts, edges, cabin, wall, props, car, bricks, rubble },
+  { parts, edges, cabin, wall, props, car, bricks, rubble, probe },
   exhaustive = false,
   control = "normal",
   masks = false,
@@ -555,6 +602,15 @@ ${
  if(length(def)>.066&&${control !== "unbreakable"}){a.reaction.w=1.;ext=vec3f(0);}
  }
  a.reaction=vec4f(a.reaction.xyz+ext,a.reaction.w);
+ ${
+   probe
+     ? `// Carry whole 64 Ns units separately to avoid losing small vertical
+ // reaction increments in long gravity-only captures. Deck has no spin.
+ if(i>=deck&&i<wall&&abs(a.reaction.y)>=64.){
+ let carry=trunc(a.reaction.y/64.);a.reaction.y-=carry*64.;a.spin.w+=carry;
+ }`
+     : ""
+ }
  var v=a.v.xyz+(j+ext)/m;v.y-=9.81*dt;
  peak(13u,length(v)*dt);
  if(wheel(i)){
@@ -662,6 +718,8 @@ export async function captureMaterialYard({
   striped = false,
   anyImpact = false,
   striker = false,
+  support = "original",
+  trial = "impact",
 } = {}) {
   if (
     !(masonry && control === "noShatter") &&
@@ -678,10 +736,32 @@ export async function captureMaterialYard({
     throw RangeError(
       "Striker needs mapped 1.5 m/s masonry with anyImpact enabled",
     );
-  const model = materialYard(speed, overload, masonry, striker),
+  if (!["impact", "rest", "roll", "pulse"].includes(trial))
+    throw RangeError("Unknown resilience trial");
+  const probe = trial !== "impact";
+  if (probe && (overload || striker || benchmark || speed !== 1.5 || !masonry))
+    throw RangeError(
+      "Use a mapped 1.5 m/s masonry input for resilience trials",
+    );
+  const model = materialYard(speed, overload, masonry, striker, support),
     { parts, edges } = model;
+  if (support !== "original") model.support = support;
+  const duration = trial === "rest" ? 240 : frames;
+  if (probe) {
+    model.probe = trial;
+    model.speed = trial === "roll" ? 0.6 : 0;
+    if (trial === "roll")
+      for (let i = 0; i < model.car; i++) parts[i].p[0] -= 1.4;
+  }
   const { device: d, details: adapter } = await requestSceneDevice(benchmark);
   const { state, links } = yardInput(model);
+  if (trial === "pulse") {
+    const i = model.bricks.find(
+      (i) => parts[i].p[2] === 0 && parts[i].p[1] > 2.5,
+    );
+    model.pulse = i;
+    state[i * stride + 4] = 0.6;
+  }
   const N = parts.length,
     E = edges.length;
   try {
@@ -781,9 +861,14 @@ export async function captureMaterialYard({
       const floats = new Float32Array(raw),
         words = new Uint32Array(raw, bytes - 128);
       const record = inspectYard(model, frame, floats, words);
+      if (
+        probe ||
+        (support === "braced" && !record.row.hits && !striker && !overload)
+      )
+        record.row.stability = measureSupport(model, floats, record.row);
       rows.push(record.row);
       if (!benchmark) poses.push(record.pose);
-      if (frame === frames)
+      if (frame === duration)
         return Array.from(
           new Uint8Array(await crypto.subtle.digest("SHA-256", raw)),
           (x) => x.toString(16).padStart(2, "0"),
@@ -791,7 +876,7 @@ export async function captureMaterialYard({
     };
     if (!benchmark) await snap(0);
     let digest;
-    for (let frame = benchmark ? -9 : 1; frame <= frames; frame++) {
+    for (let frame = benchmark ? -9 : 1; frame <= duration; frame++) {
       if (frame === 1 && benchmark) reset();
       const t = performance.now(),
         e = d.createCommandEncoder();
@@ -832,10 +917,12 @@ export async function captureMaterialYard({
         if (frame > 0)
           timings.push({ frame, wall: end - t, submit: t1 - t, gpu });
       }
-      if (!benchmark || frame === frames) digest = await snap(frame);
+      if (!benchmark || frame === duration) digest = await snap(frame);
     }
     const summary = rows.at(-1);
-    if (striker) verifyBrickStrike({ model, summary, rows, poses });
+    if (probe) {
+      if (summary.hits) throw Error("Contact contaminated free-motion probe");
+    } else if (striker) verifyBrickStrike({ model, summary, rows, poses });
     else if (overload) verifyDeckOverload({ model, summary, poses });
     else {
       if (masonry && control === "noShatter") verifyMasonry({ model, summary });
@@ -942,6 +1029,8 @@ export function inspectYard(
     bricks,
     rubble,
     strikeTarget,
+    pulse,
+    probe,
   },
   frame,
   f,
@@ -979,6 +1068,7 @@ export function inspectYard(
       energy += 0.5 * m * v * v + 0.2 * m * b.r * b.r * f[k + 16 + j] ** 2;
     }
     if (i >= deck && i < wall) {
+      if (probe) ext[1] += 64 * f[k + 19];
       anchors += f[k + 15];
       if (f[k + 15]) detached.add(i);
       flex = Math.max(flex, Math.abs(f[k + 1] - b.p[1]));
@@ -1049,11 +1139,15 @@ export function inspectYard(
   }
   const momentum =
     Math.hypot(
-      p[0] - initial * speed - ext[0] + (strikeTarget ? 128 : 0),
+      p[0] -
+        initial * speed -
+        ext[0] +
+        (strikeTarget ? 128 : 0) -
+        (pulse ? 3.6 : 0),
       p[1] + (mass * 9.81 * frame) / 60 - ext[1] + (overload ? 110 * 26 : 0),
       p[2] - ext[2],
     ) /
-    (initial * speed);
+    (initial * (speed || 1));
   const shattered = bricks?.filter((i) => !f[i * stride + 3]);
   if (bricks)
     for (const [idx, i] of bricks.entries()) {
@@ -1079,7 +1173,7 @@ export function inspectYard(
       momentum,
       energy:
         (energy + elastic) /
-        (0.5 * (initial + 4.8) * speed * speed +
+        (0.5 * (initial + 4.8) * (speed * speed || 1) +
           (overload ? 55 * 26 * 26 : 0) +
           (strikeTarget ? 1024 : 0)),
       reaction: ext,
@@ -1370,4 +1464,221 @@ export function verifyBrickStrike({ model, summary, rows, poses }) {
     receiver,
     pressure: first.pressures[model.bricks.indexOf(id)],
   };
+}
+
+export function measureSupport(
+  { parts, edges, deck, wall, props, speed },
+  f,
+  row,
+) {
+  const max = {
+    postX: 0,
+    panel: 0,
+    chassis: 0,
+    passenger: 0,
+    mortar: 0,
+    wheel: 0,
+    deck: 0,
+    rig: 0,
+    clip: 0,
+    frame: 0,
+    damage: 0,
+    plastic: 0,
+    verticalSpeed: 0,
+    post: 0,
+    crate: 0,
+    kinetic: 0,
+    slip: 0,
+  };
+  for (let i = 0; i < parts.length; i++) {
+    let b = parts[i],
+      k = i * stride;
+    if (!f[k + 3]) continue;
+    const dx = f[k] - b.p[0] - (i < deck ? (speed * row.frame) / 60 : 0),
+      dy = f[k + 1] - b.p[1],
+      dz = f[k + 2] - b.p[2];
+    const group =
+      i >= props
+        ? "crate"
+        : i >= wall
+          ? "post"
+          : i >= deck
+            ? "deck"
+            : i >= 210
+              ? "panel"
+              : i >= 195
+                ? "passenger"
+                : i >= 191
+                  ? "wheel"
+                  : "chassis";
+    if (i >= wall && i < props) max.postX = Math.max(max.postX, Math.abs(dx));
+    max[group] = Math.max(max[group], Math.hypot(dx, dy, dz));
+    max.verticalSpeed = Math.max(max.verticalSpeed, Math.abs(f[k + 5]));
+    max.kinetic +=
+      0.5 *
+      b.m *
+      ((f[k + 4] - (i < deck ? speed : 0)) ** 2 +
+        f[k + 5] ** 2 +
+        f[k + 6] ** 2);
+    if (group === "wheel")
+      max.slip = Math.max(max.slip, Math.abs(f[k + 4] + b.r * f[k + 18]));
+  }
+  for (const [i, e] of edges.entries()) {
+    const base = parts.length * stride + 16 * i,
+      a = e.a * stride,
+      b = e.b * stride;
+    const d = Math.hypot(
+      f[b] - f[a] - e.d[0],
+      f[b + 1] - f[a + 1] - e.d[1],
+      f[b + 2] - f[a + 2] - e.d[2],
+    );
+    if (["rig", "clip", "frame", "mortar"].includes(e.kind))
+      max[e.kind] = Math.max(max[e.kind], d);
+    if (e.kind === "mortar") max.damage = Math.max(max.damage, f[base + 14]);
+    else
+      max.plastic = Math.max(
+        max.plastic,
+        Math.abs(f[base + 12]),
+        Math.abs(f[base + 14]),
+      );
+  }
+  return {
+    ...max,
+    mechanical:
+      row.energy *
+      0.5 *
+      (parts
+        .slice(0, deck)
+        .reduce((n, p) => n + (p.kind === "child" ? 0 : p.m), 0) +
+        4.8) *
+      (speed * speed || 1),
+  };
+}
+
+// Measurements use raw states, including the initial drop and every saved
+// frame. The original schedule is a negative control, not an alternate pass.
+export function assessSupport(capture) {
+  const { model, rows, poses } = capture;
+  if (
+    rows.length < 31 ||
+    rows.length !== poses.length ||
+    !rows.every((r, i) => r.frame === i && r.stability)
+  )
+    throw Error("Need an uninterrupted support capture");
+  const peak = (k, rs = rows) => Math.max(...rs.map((r) => r.stability[k]));
+  const tail = rows.slice(-30),
+    energy0 = rows[0].stability.mechanical;
+  const maximum = Object.fromEntries(
+    Object.keys(rows[0].stability).map((k) => [k, peak(k)]),
+  );
+  const end = rows.at(-1).stability;
+  let jitter = 0,
+    wallJitter = 0;
+  for (let t = poses.length - 29; t < poses.length; t++) {
+    for (let i = 0; i < model.props; i++) {
+      if (model.parts[i].kind === "child") continue;
+      const step = Math.abs(
+        poses[t].xyz[i * 3 + 1] - poses[t - 1].xyz[i * 3 + 1],
+      );
+      if (i >= model.deck) wallJitter = Math.max(wallJitter, step);
+      jitter = Math.max(jitter, step);
+    }
+  }
+  const travel = poses.at(-1).xyz[0] - poses[0].xyz[0];
+  const result = {
+    maximum,
+    end,
+    jitter,
+    wallJitter,
+    travel,
+    lateVerticalSpeed: peak("verticalSpeed", tail),
+    lateKinetic: peak("kinetic", tail),
+    energyGain: maximum.mechanical - energy0,
+    energyChange: end.mechanical - energy0,
+    irreversible: rows.some(
+      (r) =>
+        r.hits ||
+        r.anchors ||
+        r.shatterCount ||
+        r.broken ||
+        r.yielded ||
+        r.stability.damage ||
+        r.stability.plastic ||
+        Object.values(r.counts).some(Boolean),
+    ),
+  };
+  if (
+    ![...Object.values(maximum), jitter, wallJitter, travel].every(
+      Number.isFinite,
+    )
+  )
+    throw Error("Invalid stability trace");
+  return result;
+}
+export function verifySupport(capture) {
+  const r = assessSupport(capture),
+    m = r.maximum,
+    v = capture.model.speed;
+  if (
+    capture.rows.length !== (capture.model.probe === "rest" ? 241 : 121) ||
+    !capture.model.probe
+  )
+    throw Error("Incomplete support trial");
+  if (
+    r.irreversible ||
+    m.panel > 0.055 ||
+    m.chassis > 0.055 ||
+    m.passenger > 0.06 ||
+    m.rig > 0.02 ||
+    m.clip > 0.02 ||
+    m.frame > 0.02 ||
+    m.mortar > 0.01 ||
+    r.energyGain > 0.05 ||
+    r.jitter > 0.003 ||
+    r.wallJitter > 0.001 ||
+    r.lateVerticalSpeed > 0.12 ||
+    Math.abs(r.travel - (v * (capture.rows.length - 1)) / 60) > 0.04
+  )
+    throw Error("Unstable support " + JSON.stringify(r));
+  if (capture.model.pulse && !(m.postX > 0.0001 && r.end.postX < m.postX * 0.2))
+    throw Error("No elastic recovery");
+  return r;
+}
+
+// Measure panel drift relative to an actual chassis reference, including
+// both rolling resistance and rigid translation in the reference motion.
+export function assessApproach({ model, rows, poses }) {
+  const firstHit = rows.findIndex((r) => r.hits > 0);
+  if (
+    firstHit < 2 ||
+    poses.length !== 121 ||
+    rows.length !== 121 ||
+    model.strikeTarget ||
+    model.overload
+  )
+    throw Error("Need mapped vehicle approach");
+  const peak = { panel: 0, chassis: 0, passenger: 0, wheel: 0 };
+  for (let t = 0; t < firstHit; t++) {
+    const q = poses[t].xyz,
+      base = poses[0].xyz;
+    for (let i = 0; i < model.deck; i++) {
+      if (model.parts[i].kind === "child") continue;
+      const key =
+        i >= 210
+          ? "panel"
+          : i >= 195
+            ? "passenger"
+            : i >= 191
+              ? "wheel"
+              : "chassis";
+      const drift = Math.hypot(
+        ...[0, 1, 2].map(
+          (j) => q[3 * i + j] - base[3 * i + j] - (q[j] - base[j]),
+        ),
+      );
+      if (!Number.isFinite(drift)) throw Error("Invalid approach pose");
+      peak[key] = Math.max(peak[key], drift);
+    }
+  }
+  return { firstHit, peak, failed: poses[firstHit - 1].failed.length };
 }

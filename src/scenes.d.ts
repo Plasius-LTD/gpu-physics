@@ -581,7 +581,7 @@ export function benchmarkImpactSparks(record:C5WorldRecording,options?:{capacity
 
 export type YardSpeed = 1.5 | 6 | 12;
 export interface MaterialYardRow {
- strikerHits?:number;strikerV?:number;strikerImpulse?:number;jointCracks?:number;worstDemand?:number;shattered?:number[];shatterCount?:number;rubbleHits?:number;rubbleCar?:number;rubbleCrate?:number;pressures?:number[];tileY?:number;tileReleased?:boolean;tileHits?:number;witnessVy?:number; frame:number; speed:YardSpeed; mass:number; momentum:number; energy:number;
+ strikerHits?:number;strikerV?:number;strikerImpulse?:number;jointCracks?:number;worstDemand?:number;shattered?:number[];shatterCount?:number;rubbleHits?:number;rubbleCar?:number;rubbleCrate?:number;pressures?:number[];tileY?:number;tileReleased?:boolean;tileHits?:number;witnessVy?:number; frame:number; speed:YardSpeed|0|0.6; stability?:SupportSample; mass:number; momentum:number; energy:number;
  reaction: number[]; flex:number; deflection:number; broken:number; yielded:number;
  free:number; anchors:number; counts:Record<string,number>; hits:number; debris:number;
  deck:number; nodes:number; children:number; passengerWall:number; capsules:number;
@@ -591,7 +591,7 @@ export interface MaterialYardResult {
  timing:{wall:YardDistribution;gpu:YardDistribution|null;submit:YardDistribution}|null;
  adapter:AdapterDetails;
  model:{
-  strikeTarget?:number;bricks?:number[];rubble?:number;overload?: boolean; speed:YardSpeed; deck:number; wall:number; props:number;
+  strikeTarget?:number;bricks?:number[];rubble?:number;overload?: boolean; speed:YardSpeed|0|0.6; support?:YardSupport;probe?:Exclude<YardTrial,"impact">;pulse?:number; deck:number; wall:number; props:number;
   parts:Array<{p:Vec3;r:number;m:number;box:boolean;kind:string}>;
   edges:Array<{a:number;b:number;kind:string;limit:number;k:number}>;
   cabin:{parent:number;first:number;wheels:number[];capsules:Vec3[]};
@@ -603,7 +603,7 @@ export interface MaterialYardResult {
 }
 /** A bounded finite-structure capture or separately timed resident run. */
 export function captureMaterialYard(options?:{
- speed?:YardSpeed;striped?:boolean;anyImpact?:boolean;striker?:boolean;masks?:boolean;masonry?:boolean;overload?:boolean;exhaustive?:boolean;benchmark?:boolean;
+ support?:YardSupport;trial?:YardTrial;speed?:YardSpeed;striped?:boolean;anyImpact?:boolean;striker?:boolean;masks?:boolean;masonry?:boolean;overload?:boolean;exhaustive?:boolean;benchmark?:boolean;
  control?:"normal"|"ghost"|"unbreakable"|"noShatter";
 }):Promise<MaterialYardResult>;
 interface YardDistribution {median:number;p95:number;max:number}
@@ -613,3 +613,14 @@ export function verifyYardOpening(capture:MaterialYardResult):{frame:number;y:nu
 export function verifyDeckOverload(capture:MaterialYardResult):{tile:number;impulse:number};
 export function verifyMasonry(capture:MaterialYardResult):true;
 export function verifyBrickStrike(capture:MaterialYardResult):{id:number;gap:number;receiver:number;pressure:number};
+
+export type YardSupport = "original"|"seated"|"braced";
+export type YardTrial = "impact"|"pulse"|"roll"|"rest";
+export type SupportSample = Record<"postX"|"panel"|"chassis"|"passenger"|"mortar"|"wheel"|"deck"|"rig"|"clip"|"frame"|"damage"|"plastic"|"verticalSpeed"|"post"|"crate"|"kinetic"|"slip"|"mechanical",number>;
+export interface SupportAudit {
+ maximum:SupportSample;end:SupportSample;jitter:number;wallJitter:number;travel:number;
+ lateVerticalSpeed:number;lateKinetic:number;energyGain:number;energyChange:number;irreversible:boolean;
+}
+export function assessSupport(capture:MaterialYardResult):SupportAudit;
+export function verifySupport(capture:MaterialYardResult):SupportAudit;
+export function assessApproach(capture:MaterialYardResult):{firstHit:number;peak:Record<"panel"|"chassis"|"passenger"|"wheel",number>;failed:number};

@@ -369,3 +369,122 @@ test("AF physical witness rejects a wrong impulse, unrelated break and vehicle c
   await assert.rejects(captureMaterialYard({ striker: true }), /Striker/);
   await assert.rejects(captureMaterialYard({ anyImpact: true }), /Striker/);
 });
+test("AG seats wheels on a finite deck and gives panel mounts transverse resistance", () => {
+  const a = materialYard(1.5, false, true, false, "braced");
+  for (const i of a.cabin.wheels)
+    assert.ok(Math.abs(a.parts[i].p[1] - a.parts[i].r) < 1e-7);
+  assert.ok(a.edges.filter((e) => e.kind === "clip").every((e) => e.shear > 0));
+});
+import { assessSupport, verifySupport } from "../src/scenes.js";
+test("AG separates temporary motion from lost support and irreversible strain", async () => {
+  const model = materialYard(1.5, false, true, false, "braced");
+  model.speed = 0;
+  model.probe = "pulse";
+  model.pulse = 436;
+  const xyz = model.parts.flatMap((p) => p.p);
+  const poses = Array.from({ length: 121 }, () => ({ xyz }));
+  const rows = poses.map((_, frame) => ({
+    frame,
+    counts: {},
+    stability: {
+      postX: frame === 1 ? 0.002 : 0,
+      mechanical: 0,
+      verticalSpeed: 0,
+      kinetic: 0,
+      panel: 0,
+      chassis: 0,
+      passenger: 0,
+      rig: 0,
+      clip: 0,
+      frame: 0,
+      mortar: 0,
+    },
+  }));
+  const c = { model, rows, poses };
+  assert.equal(verifySupport(c).maximum.postX, 0.002);
+  for (const change of [
+    { panel: 0.4 },
+    { damage: 0.001 },
+    { plastic: 0.001 },
+    { mechanical: 0.2 },
+    { clip: 0.04 },
+    { verticalSpeed: 0.5 },
+  ]) {
+    const old = rows[108].stability;
+    rows[108].stability = { ...old, ...change };
+    assert.throws(() => verifySupport(c), /Unstable/);
+    rows[108].stability = old;
+  }
+  rows.at(-1).stability.postX = 0.001;
+  assert.throws(() => verifySupport(c), /recovery/);
+  assert.throws(
+    () => assessSupport({ ...c, rows: rows.slice(1) }),
+    /uninterrupted/,
+  );
+  await assert.rejects(captureMaterialYard({ trial: "rest" }), /mapped/);
+  await assert.rejects(captureMaterialYard({ support: "fixed" }), /support/);
+});
+test("AG seat padding retains positive clearance from every capsule at rest", () => {
+  const { parts, cabin } = materialYard(12, false, true, false, "braced");
+  for (const i of [99, 100]) {
+    assert.equal(parts[i].kind, "seat");
+    for (const [a, b, r] of cabin.capsules) {
+      const d = parts[b].p.map((x, k) => x - parts[a].p[k]);
+      const w = parts[i].p.map((x, k) => x - parts[a].p[k]);
+      const dot = (x) => x.reduce((v, y, k) => v + y * d[k], 0);
+      const t = Math.min(1, Math.max(0, dot(w) / dot(d)));
+      assert.ok(Math.hypot(...w.map((x, k) => x - t * d[k])) > parts[i].r + r);
+    }
+  }
+});
+import { assessApproach } from "../src/scenes.js";
+test("approach audit removes shared translation and stops before the first collision", () => {
+  const model = materialYard(1.5, false, true);
+  const rows = Array.from({ length: 121 }, (_, frame) => ({
+    hits: frame >= 5 ? 10 : 0,
+  }));
+  const poses = rows.map((_, frame) => ({
+    xyz: model.parts.flatMap(({ p }) => [p[0] + frame, p[1], p[2]]),
+    failed: [],
+  }));
+  poses[4].xyz[210 * 3 + 1] += 0.125;
+  poses[5].xyz[210 * 3 + 1] += 1;
+  assert.equal(assessApproach({ model, rows, poses }).peak.panel, 0.125);
+});
+import { measureSupport } from "../src/scenes/material-yard.js";
+test("AG raw readback accounts for gravity reaction carry, strain and wheel slip", () => {
+  const model = materialYard(1.5, false, true, false, "braced");
+  model.probe = "roll";
+  model.speed = 0.6;
+  const { state, links } = yardInput(model);
+  const f = new Float32Array(state.length + links.length + 32);
+  f.set(state);
+  f.set(links, state.length);
+  const w = new Uint32Array(f.buffer, f.byteLength - 128, 32);
+  const { row } = inspectYard(model, 0, f, w);
+  const before = measureSupport(model, f, row);
+  assert.ok(before.slip < 1e-6 && before.frame < 1e-6 && before.kinetic < 1e-6);
+  assert.ok(
+    before.mechanical > 0 && before.damage === 0 && before.plastic === 0,
+  );
+  f[model.deck * 20 + 19] = 2;
+  f[model.deck * 20 + 13] = 0.25;
+  assert.equal(inspectYard(model, 0, f, w).row.reaction[1], 128.25);
+  f[
+    state.length + 16 * model.edges.findIndex((e) => e.kind === "mortar") + 14
+  ] = 0.25;
+  f[model.cabin.wheels[0] * 20 + 18] = 0;
+  const after = measureSupport(model, f, row);
+  assert.equal(after.damage, 0.25);
+  assert.ok(after.slip > 0.59);
+});
+test("AG gives the braced cage a compliant crush stroke at every speed", () => {
+  const base = materialYard(1.5, false, true).edges;
+  for (const speed of [1.5, 6, 12]) {
+    const { edges } = materialYard(speed, false, true, false, "braced");
+    for (const [i, e] of edges.entries())
+      if (e.kind === "crush") {
+        assert.deepEqual(e, { ...base[i], k: base[i].k / 2 });
+      }
+  }
+});
