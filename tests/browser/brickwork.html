@@ -1,0 +1,65 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Breakaway · Plasius material yard</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#eaeff3;background:#09121c;font:15px system-ui}main{max-width:1450px;padding:clamp(12px,3vw,48px);margin:auto}
+h1{font-size:clamp(31px,4.5vw,65px);margin:0;letter-spacing:-.055em;font-weight:550}h1 span{color:#ffc078}
+header,nav,footer,.metrics{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+nav{justify-content:start;margin:18px 0}button,select{font:inherit;color:inherit;background:#1c3041;border:1px solid #385266;padding:10px 13px;border-radius:8px;cursor:pointer}button:disabled{opacity:.55}
+button#run{background:#ffd199;color:#192435;font-weight:650}small,b{color:#88ddca;letter-spacing:.13em;font-size:11px;font-weight:700}canvas{display:block;width:100%;border:1px solid #324454;border-radius:14px;background:#111f2b}
+input{flex:1;min-width:110px;accent-color:#ffc078}p{color:#b8c8d2;line-height:1.45;margin:7px 0}output{font-variant-numeric:tabular-nums}.metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:15px 0}.metrics div{padding:12px;background:#132332;border-radius:8px}strong{display:block;margin-top:5px;font-size:clamp(17px,2.1vw,29px);font-weight:550;font-variant-numeric:tabular-nums}#status{color:#ffc078}
+@media(max-width:650px){.metrics{grid-template-columns:repeat(2,1fr)}nav{gap:7px}button,select{padding:9px;font-size:13px}}
+</style>
+<main><header><div><b>PLASIUS &nbsp; / &nbsp; MATERIAL YARD</b><h1>Brick<span>work</span></h1></div><p id="status" role="status">Choose an impact speed</p></header>
+<nav><select id="speed" aria-label="Impact speed"><option value="1.5">Gentle · 1.5 m/s</option><option value="6">Medium · 6 m/s</option><option selected value="12">Heavy · 12 m/s</option></select>
+<select id="support" aria-label="Vehicle support"><option selected value="braced">Elastic bracing</option><option value="fold">Progressive crush</option><option value="rate">Limited rate experiment</option><option value="truss">Experimental axial truss</option><option value="seated">Wheel seating only</option><option value="original">AF reference</option></select>
+<select id="trial" aria-label="Load case"><option value="impact">Impact</option><option value="rest">Gravity · 4 s</option><option value="roll">Roll · 0.6 m/s</option><option value="pulse">Top brick · 3.6 N s</option></select>
+<select id="law" aria-label="Brick impact source"><option value="ae">Vehicle reference</option><option selected value="any">All contacts</option><option value="barrier">Steel barrier · test at 6 m/s</option><option value="striker">Loose block strike</option></select><button id="run">Run on GPU</button><select aria-label="Camera" id="camera"><option>Three-quarter</option><option>Side cutaway</option><option>Behind wall</option><option>Overhead</option></select><label><input id="cut" type="checkbox" checked style="min-width:0"> Cabin cutaway</label></nav><output id="crush"></output>
+<canvas width="1440" height="764" aria-label="Car, passenger, masonry, steel posts, crates and individual deck tiles"></canvas>
+<nav><button id="play" disabled>Play</button><input type="range" min="0" max="120" value="0" id="time" aria-label="Recorded frame"><output id="clock">0.00 s</output><select id="rate" aria-label="Playback speed"><option value="1">1×</option><option selected value=".25">¼×</option><option value=".1">⅒×</option></select><button id="hit" disabled>First contact</button></nav>
+<section class="metrics"><div><small>MORTAR CRACKS / BRICKS SHATTERED</small><strong>—</strong></div><div><small>WALL TRAVEL</small><strong>—</strong></div><div><small>DECK DEFLECTION</small><strong>—</strong></div><div><small>RUBBLE → CAR HITS</small><strong>—</strong></div></section>
+<footer><p>Staggered clay units · Light clay at broken links · Orange rubble · Purple loose striker · Teal steel posts · Gold crates · Blue deck tiles</p><b>120 Hz &nbsp; / &nbsp; <span id="substeps">16</span> SUBSTEPS</b></footer>
+<p>Two seconds (four for gravity) of package readbacks at 60 poses/s. Cutaway hides the near shell for visibility. The lower strip magnifies vertical deck displacement along the wheel track. Tiles connect to an external foundation by finite springs. There is no invisible collision plane.</p>
+<p>Illustrative failure thresholds and axis-aligned material cells. Not calibrated crash safety data. This fixture does not emit sparks.</p></main>
+<script src="api.js"></script><script>
+const $=id=>document.getElementById(id),ctx=document.querySelector('canvas').getContext('2d'),metrics=document.querySelectorAll('strong');
+let rec,playing=false,epoch=0;
+function draw(){
+ const c=ctx,k=+$('time').value;
+ c.fillStyle='#101e2b';c.fillRect(0,0,1440,764);
+ if(!rec){c.fillStyle='#bed5e4';c.font='30px system-ui';c.textAlign='center';c.fillText('Run an impact to capture the GPU simulation',720,370);return}
+ const {parts,cabin,deck,wall}=rec.model,pose=rec.poses[k],row=rec.rows[k],at=i=>pose.xyz.slice(i*3,i*3+3);
+ const cam=$('camera').selectedIndex, a=[-.53,0,1.03,-.04][cam],b=[.31,.05,.38,1.48][cam],cs=Math.cos(a),sn=Math.sin(a),cb=Math.cos(b),sb=Math.sin(b);
+ const centre=Math.min(4,Math.max(-.8,at(195)[0]*.64+.5)),scale=cam===3?83:105;
+ function project([x,y,z]){x-=centre;let l=x*sn+z*cs;return [720+scale*(x*cs-z*sn),432+scale*(l*sb-y*cb),cb*l+sb*y]}
+ function path(v,color,stroke='#07111c99'){c.beginPath();for(let [x,y] of v)c.lineTo(x,y);c.closePath();c.fillStyle=color;c.fill();c.strokeStyle=stroke;c.lineWidth=1.1;c.stroke()}
+ const palette={striker:'#e67be4',rubble:"#fb7446",deck:'#466985',post:'#53cebb',brick:'#ea9169',crate:'#efc24e',panel:'#ffe1aa',child:'#fffbcb',wheel:'#111721',crush:'#3c9bc5',seat:'#183643',seatback:'#183643',passenger:'#f9edd7'};
+ const damaged=new Set(pose.failed.flatMap(j=>[rec.model.edges[j].a,rec.model.edges[j].b]));
+ const bodies=parts.map((part,i)=>({part,i,p:at(i),q:project(at(i))})).sort((a,b)=>a.q[2]-b.q[2]);
+ for(const {part,i,p,q:[x,y]} of bodies){
+ if(row.shattered?.includes(i)||(part.kind==="rubble"&&!row.shattered.includes(rec.model.bricks[Math.floor((i-rec.model.rubble)/8)])))continue;
+ if(i===cabin.parent&&pose.split||part.kind==='child'&&!pose.split)continue;
+ const kind=part.kind,r=part.r*scale,col=damaged.has(i)&&kind==='brick'?'#ffbb84':palette[kind]||'#428cbe';
+ if(($('cut').checked||cam===1)&&i<191&&((kind==='side'&&part.p[2]>0)||kind==='roof'))continue;
+ if(kind==='wheel'||kind==='passenger'||kind==='child'){
+ if(kind==='passenger')for(const [u,v,th] of cabin.capsules)if(u===i){const t=project(at(v));c.beginPath();c.moveTo(x,y);c.lineTo(t[0],t[1]);c.strokeStyle='#ffc980';c.lineWidth=th*scale*1.65;c.stroke()}
+ c.fillStyle=col;c.beginPath();c.arc(x,y,r,0,7);c.fill();c.strokeStyle='#233646';c.lineWidth=2;c.stroke();
+ if(kind==='wheel'){c.save();c.translate(x,y);c.rotate(-pose.spin[cabin.wheels.indexOf(i)]);for(let j=0;j<6;j++){c.rotate(Math.PI/3);c.fillStyle='#a5bccc';c.fillRect(0,-3,r*.64,6)}c.restore()}continue}
+ const rad=part.r*(part.box?.989:.91);
+ const pts=Array.from({length:8},(_,j)=>project(p.map((v,l)=>v+((j>>l)&1?rad:-rad))));
+ for(const [face,shade] of [[[4,5,7,6],.18],[a<=0?[0,4,6,2]:[1,3,7,5],.37]]){const v=face.map(h=>pts[h]);path(v,col);path(v,'rgba(0,15,35,'+shade+')')}
+ path([2,3,7,6].map(h=>pts[h]),col);
+ }
+ c.fillStyle='#0c1723ef';c.fillRect(0,650,1440,114);c.textAlign='left';c.font='bold 18px system-ui';c.fillStyle='#bfe4ec';c.fillText('DECK   /   VERTICAL SHIFT × 24',32,685);
+ for(let i=deck+4;i<wall;i+=7){const x=362+((i-deck-4)/7)*56;c.fillStyle='#516571';c.fillRect(x,700,55,2);c.fillStyle='#78cec1';c.fillRect(x,700-(at(i)[1]+.5)*24*scale,54,10)}
+ $('clock').value=(k/60).toFixed(2)+' s';[rec.model.barrier?"Steel":row.jointCracks+" / "+row.shatterCount,row.deflection.toFixed(2)+' m',(row.flex*1000).toFixed(1)+' mm',row.rubbleCar??"—"].forEach((v,i)=>metrics[i].textContent=v);
+ $("crush").textContent=row.crush?"Nose "+(row.crush.nose*1000).toFixed(0)+" mm · Rail set "+(row.crush.railSet==null?"ruptured":(row.crush.railSet*1000).toFixed(1)+" mm")+" · Plastic work "+row.crush.plasticJ.toFixed(0)+" J":"";
+}
+function pause(){playing=false;$('play').textContent='Play'}
+function play(){if(playing)return pause();if(+$('time').value>=rec.poses.length-1)$('time').value=0;playing=true;$('play').textContent='Pause';const start=performance.now(),from=+$('time').value,rate=+$('rate').value,id=++epoch;function animate(t){if(!playing||id!==epoch)return;$('time').value=Math.min(rec.poses.length-1,from+Math.floor((t-start)*.06*rate));draw();if(+$('time').value>=rec.poses.length-1)pause();else requestAnimationFrame(animate)}requestAnimationFrame(animate)}
+function show(r){rec=r;$('substeps').textContent=r.model.barrier?32:16;$('time').max=r.poses.length-1;$('support').value=r.model.rateLimited?"rate":r.model.support||'original';$('trial').value=r.model.probe||'impact';if(r.model.barrier)$('law').value='barrier';if(r.model.strikeTarget)$('law').value='striker';$('speed').value=r.model.probe?1.5:r.model.speed;$('time').value=0;$('play').disabled=false;$('hit').disabled=!r.summary.hits;$('status').textContent=(r.adapter.isFallbackAdapter?'Software adapter':r.adapter.vendor||'WebGPU')+' · '+r.poses.length+' poses'+(r.model.probe?' · peak panel travel '+(1000*api.assessSupport(r).maximum.panel).toFixed(1)+' mm':'');draw()}
+$('run').onclick=async()=>{pause();$('run').disabled=true;$('status').textContent='Recording GPU states…';try{const barrier=$('law').value==='barrier';show(await api.captureMaterialYard({masonry:!barrier,barrier,support:$('support').value==="rate"?"fold":$('support').value,rateLimited:$('support').value==="rate",trial:$('trial').value,striped:$('law').value!=='ae',anyImpact:!barrier&&$('law').value!=='ae',striker:$('law').value==='striker',speed:+$('speed').value}));play()}catch(e){$('status').textContent=e.message}finally{$('run').disabled=false}};
+$('speed').onchange=()=>{pause();$('status').textContent='Run to capture this speed'};
+$('play').onclick=play;$('time').oninput=()=>{pause();draw()};$('camera').onchange=$('cut').onchange=draw;$('rate').onchange=pause;$('hit').onclick=()=>{pause();$('time').value=rec.rows.findIndex(r=>r.hits);draw()};
+$('support').onchange=$('trial').onchange=$('law').onchange=()=>{pause();const probe=$('trial').value!=='impact';if(probe)$('law').value='any';if($('law').value==='barrier')$('support').value='fold';$('law').disabled=probe;const s=probe||$('law').value==='striker';$('speed').disabled=s;if(s)$('speed').value=1.5;$('status').textContent='Run to capture this load'};
+draw();
+</script></html>

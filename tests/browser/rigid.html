@@ -1,0 +1,63 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>C5 · Rolling impact</title>
+<style>body{max-width:68rem;margin:3rem auto;padding:0 1rem;background:#101f28;color:#eff6f1;font:16px/1.55 system-ui}small{color:#94e9d8}h1{line-height:1.15}p{max-width:48rem}button{background:#9fead3;color:#14232e;font:inherit;padding:.7rem;border:none;border-radius:.35rem;margin:.15rem}button:disabled{opacity:.5}table{border-collapse:collapse}td,th{padding:.6rem;border-bottom:1px solid #465b6a;text-align:right}section{overflow:auto}#status{color:#ffdc8e}</style>
+<small>PLASIUS · GPU PHYSICS / O</small><h1>C5 rolling impact</h1>
+<p>The deformable shell drives a 35 kg ball into a 12 kg ball outside the shell’s path. Both roll on a rough floor. The miss test moves them clear. Compare swept activation with full refinement. Each run exports 240 physical samples plus separate resident and readback measurements. Seat rig adds a braced torso and compliant neck. Full occupant collisions and subdivision are excluded. Diagnose N runs the previous shader separately.</p>
+<button id="one">Glancing impact</button><button id="controls">Impact and miss</button><button id="rig">Seat rig</button><button id="diagnostic">Diagnose N</button><button id="save" disabled>Save JSON</button>
+<p role="status" id="status">Keep this tab foregrounded while running.</p>
+<section><table><thead><tr><th>Fixture</th><th>Mode</th><th>Workgroups</th><th>Shell impulses</th><th>Ball pair impulses</th><th>Resident p95</th><th>GPU p95</th></tr></thead><tbody></tbody></table></section>
+<script src="api.js"></script>
+<script>
+const el=id=>document.getElementById(id),buttons=["one","controls","rig"];
+let records=[];
+const suites={rig:[false],one:[false],controls:[false,true]};
+window.runImpact=async function(suite="controls",onRow=()=>{}){
+ const rows=[];
+ for(const miss of suites[suite]){
+  let prior;
+  for(const reference of [false,true]){
+   const row=await window.api.benchmarkC5RigidImpact({miss,reference,articulated:suite==="rig"});
+   if(!row.stateMatch||row.trace.length!==240)throw Error("Incomplete impact work");
+   if(prior){
+    if(prior.stateSha256!==row.stateSha256)throw Error("Final state mismatch");
+    for(const [i,sample] of row.trace.entries()){
+     for(const key of Object.keys(sample)){
+      if(!["solves","projections","bondEvaluations","dispatches","workgroups","frameReductions","frameExchanges"].includes(key)&&sample[key]!==prior.trace[i][key])
+       throw Error("Trace mismatch at tick "+sample.ticks+" for "+key);
+     }
+    }
+   }
+   prior=row;rows.push(row);onRow(row);
+  }
+ }
+ return rows;
+};
+el("diagnostic").onclick=async()=>{
+ const ids=[...buttons,"diagnostic"];
+ for(const id of ids)el(id).disabled=true;
+ el("status").textContent="Replaying N…";
+ try{await window.api.verifyRollingFloor();await window.api.diagnoseC5GroundTorque();el("status").textContent="N passed the torque bound on this adapter";}
+ catch(error){el("status").textContent=String(error);}
+ finally{for(const id of ids)el(id).disabled=false;}
+};
+for(const mode of buttons)el(mode).onclick=async()=>{
+ records=[];document.querySelector("tbody").replaceChildren();
+ for(const id of [...buttons,"diagnostic"])el(id).disabled=true;
+ el("save").disabled=true;el("status").textContent="Running…";
+ try{
+  await window.runImpact(mode,r=>{
+   const tr=document.querySelector("tbody").insertRow(),w=r.work;
+   const ms=key=>r.software||r.adapter.isFallbackAdapter!==false?"—":r.resident.summary[key]?.p95?.toFixed(3)??"—";
+   for(const v of [r.articulated?"Rig":r.miss?"Miss":"Impact",r.reference?"Full":"Selective",w.workgroups,w.primaryShellHits,w.secondaryPairHits,ms("totalMs"),ms("gpuMs")])tr.insertCell().textContent=v;
+   records.push(r);el("save").disabled=false;
+   el("status").textContent="Finished "+records.length+" runs";
+  });
+  el("status").textContent="All states and physical traces matched · "+records[0].adapter.vendor+" "+records[0].adapter.architecture;
+ }catch(e){el("status").textContent=String(e);}
+ finally{for(const id of [...buttons,"diagnostic"])el(id).disabled=false;}
+};
+el("save").onclick=()=>{
+ const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([JSON.stringify(records)],{type:"application/json"}));
+ a.download="C5-rolling.json";a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000);
+};
+</script></html>

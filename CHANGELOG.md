@@ -7,6 +7,60 @@
 - Added baseline tests and migration documentation.
 
 ## [Unreleased]
+- Share the folding shader across telemetry modes, audit sliding contact impulses and refine supported-barrier integration (#48).
+- Add opt-in work accounting, contact impulse witnesses, a finite steel reaction fixture and a separate rate-limited damping experiment (#48).
+- Add opt-in progressive front-bay folding, permanent rail shortening and energy diagnostics for the finite masonry yard (#48).
+- Add experimental axial vehicle bracing and isolated WebGPU rigid spin and loaded force checks (#48).
+- Audit momentum across brick subdivision and expose the fixed-axis yaw limitation of the material yard (#48).
+- Add optional elastic bracing, rolling and gravity trials, and pre-impact and recovery measurements for the material yard (#48).
+- Compare striped contact masks against the original masks. Support pressure from either contact partner and a separate nonvehicle impact witness (#48).
+- Add staggered masonry courses, movement damage at mortar interfaces and pressure-driven eight-piece brick fracture (#48).
+- Add optional conservative axis masks and a separate deck overload test to the material yard (#48).
+- Add a finite, breakable material yard with an impact ramp, GPU telemetry and captured replay (#48). Keep the earlier fixed-platen scenes as regression controls.
+- Add opt-in collision-driven 3D spark replay, signed bounce probes and resident particle benchmarks for the impact yard (#48).
+- Add one shared impact yard with two rolling target racks, reciprocal GPU contact witnesses and interactive replay (#48).
+- Qualify a separate predicted clipped contact with independent pre-step geometry, replay and grid timing (#48).
+
+- Add opt-in clipped sibling contacts, signed fragment exits and GPU geometry controls (#48).
+
+- Add verified direct-strike replay, independent resident timing and sibling geometry controls (#48).
+- Attribute fragment impulses and sibling compression from GPU samples and add a separate direct debris strike fixture (#48).
+
+- Separate release-surface and supported-child contact experiments, report pinned-pair and first direct-contact evidence (#48).
+
+- Isolate cabin contact bins, rolling-body updates and clock scheduling, add compact stage profiles and extend grid scaling to 64 cabins (#48).
+
+- Batch coupled cabins on a two-dimensional GPU grid and audit alternating fracture policies for row isolation (#48).
+
+- Trace child overlap at subdivision and later compression without altering solver kernels (#48).
+
+- Add a partitioned C5 exchange experiment, isolated fused wall control and full-cabin batch benchmark (#48).
+
+- Restore the verified cabin baseline, isolate experimental scheduling and report the first GPU state difference (#48).
+
+- Add cabin capture, stage diagnostics, conservative flight and force-gather selection, and bounded response for wall-supported children (#48).
+
+- Add opt-in C5 coupled cabin, limb and child contact benchmark with a no-split control (#48).
+
+- Couple a separate six-point torso and compliant neck fixture to the loaded seat through reciprocal braces (#48).
+
+- Derive rolling spin from angular momentum, audit against ground impulses, prune empty reductions and retain the N diagnostic (#48).
+
+- Add an opt-in C5 glancing collision benchmark with two moving rigid spheres, angular motion and a miss control (#48).
+
+- Give each C5 shell bond one GPU owner and dispatch only swept or previously activated shells in the selective structural benchmark (#48).
+- Restore the D crash reference. Add benchmarkC5Impact for spatial activation, crush, panel failure and balance diagnostics on the coupled C5 shell (#48).
+- Add independent GPU island and mixed-material lattice benchmarks for translation and opposing loads (#48).
+
+- Fuse disjoint C5 constraint workgroups while retaining separate global contact passes and a topology fallback (#48).
+
+- Partition capsule contacts across lanes and gather core positions in parallel while preserving ordered corrections (#48).
+
+- Index contact candidates by axis, schedule independent rig constraints, add a paired GPU frame benchmark and distinguish reinforced cover clips from brittle panels (#48).
+
+- Batch scene capture and prune disjoint contact groups without changing solver iterations (#48).
+
+- Add the optional typed WebGPU scenes entry with seeded chamber controls, C5 crash fixtures, readback verification and replay callbacks (#48).
 
 - **Added**
   - (placeholder)

@@ -1,0 +1,32 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>C5 · Contact isolation</title>
+<style>body{margin:3rem auto;padding:0 1rem;max-width:64rem;background:#101f28;color:#f3f8fb;font:16px/1.5 system-ui}h1{font-size:2rem}button{background:#9fead3;color:#14232e;font:inherit;padding:.7rem;border:none;border-radius:.35rem;margin:.15rem}button:disabled{opacity:.5}table{border-collapse:collapse}td,th{padding:.6rem;border-bottom:1px solid #465b6a;text-align:left}section{overflow:auto}#status{color:#ffdc8e}</style>
+<h1>C5 · Contact isolation</h1>
+<p>Compare installed packages with D on the same GPU. P changes panel prediction, S shares stress, C combines contacts. Only the two dispatch counters are excluded. Keep the tab open. No timing claims are made here.</p>
+<button id="early">First five ticks</button><button id="full">Full 97 samples</button><button disabled id="save">Save JSON</button>
+<p role="status" id="status">Ready</p>
+<section><table><thead><tr><th>Build</th><th>Identical</th><th>First difference</th><th>First hit-count change</th><th>Max Δ same group (m)</th></tr></thead><tbody></tbody></table></section>
+<script type="module">
+import {isolate} from "./run.mjs";
+const el=id=>document.getElementById(id);
+let rows=[];
+window.isolate=isolate;
+for(const mode of ["early","full"])el(mode).onclick=async()=>{
+ rows=[];document.querySelector("tbody").replaceChildren();
+ el("early").disabled=el("full").disabled=el("save").disabled=true;
+ try{
+  await isolate({mode,onStart:id=>el("status").textContent="Running "+id,onRow:r=>{
+   rows.push(r);el("save").disabled=false;
+   const tr=document.querySelector("tbody").insertRow();
+   for(const value of [r.id,r.identical,r.firstDifference?r.firstDifference.tick+" "+r.firstDifference.path:"—",r.firstContact??"—",r.maxSameGroup.toPrecision(5)])tr.insertCell().textContent=value;
+  }});
+  el("status").textContent="Finished · "+rows[0].adapter.vendor+" "+rows[0].adapter.architecture+" · verify adapter in JSON";
+ }catch(e){el("status").textContent=String(e);}
+ finally{el("early").disabled=el("full").disabled=false;}
+};
+el("save").onclick=()=>{
+ const a=document.createElement("a");
+ a.href=URL.createObjectURL(new Blob([JSON.stringify(rows)],{type:"application/json"}));
+ a.download="C5-"+rows[0].mode+".json";a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000);
+};
+</script></html>

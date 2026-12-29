@@ -1,0 +1,40 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name=viewport content="width=device-width,initial-scale=1">
+<title>C5 · D–K–D</title>
+<style>body{margin:3rem auto;padding:0 1rem;max-width:60rem;background:#101f28;color:#f3f8fb;font:16px/1.5 system-ui}h1{font-size:2rem}button{background:#9fead3;color:#14232e;font:inherit;padding:.7rem;border:none;border-radius:.35rem;margin:.15rem}button:disabled{opacity:.5}table{border-collapse:collapse}td,th{padding:.6rem;border-bottom:1px solid #465b6a;text-align:left}section{overflow:auto}#status{color:#ffdc8e}</style>
+<h1>C5 · D–K–D comparison</h1>
+<p>Compare the same GPU before and after K. Run correctness and timing separately. Each benchmark uses 240 frames after ten warmups, with two 120 Hz ticks per frame. The target is under 5 ms at the 95th percentile.</p>
+<button id="early">First five ticks</button><button id="full">Full replay</button>
+<button id="crash">Crash timing</button><button id="closed">Chamber timing</button><button id="save" disabled>Save JSON</button>
+<p role="status" id="status">Keep this tab in the foreground. Save each run before starting the next one.</p>
+<section><table><thead><tr><th>Build</th><th>Adapter</th><th>Replay or resident wall p95</th><th>First delta or mapped wall p95</th></tr></thead><tbody></tbody></table></section>
+<script type="module">
+import {bracket,isolate} from "./run.mjs";
+const el=id=>document.getElementById(id),buttonModes=["early","full","crash","closed"];
+let rows=[],name;
+window.runBracket=bracket;
+window.checkBracket=mode=>isolate({mode,ids:["D","K","D"]});
+for(const mode of buttonModes)el(mode).onclick=async()=>{
+ rows=[];name=mode;document.querySelector("tbody").replaceChildren();
+ for(const id of buttonModes)el(id).disabled=true;
+ el("save").disabled=true;
+ try{
+  const onStart=id=>el("status").textContent="Running "+id;
+  const onRow=r=>{
+   rows.push(r);el("save").disabled=false;
+   const tr=document.querySelector("tbody").insertRow(),a=r.report?.adapter??r.adapter;
+   const time=key=>r.report.software||a.isFallbackAdapter!==false?"Unverified hardware":r.report[key].summary.totalMs.p95.toFixed(3)+" ms";
+   const values=r.report?[time("resident"),time("readback")]:[r.identical+"/"+r.trace.length,r.firstDifference?r.firstDifference.tick+" "+r.firstDifference.path:"—"];
+   for(const v of [r.id,a.vendor+" "+a.architecture,...values])tr.insertCell().textContent=v;
+  };
+  if(mode==="early"||mode==="full")await isolate({ids:["D","K","D"],mode,onRow,onStart});
+  else await bracket({scene:mode,onStart,onRow});
+  el("status").textContent="Finished. Verify the adapter, both D controls and exported results.";
+ }catch(e){el("status").textContent=String(e);}
+ finally{for(const id of buttonModes)el(id).disabled=false;}
+};
+el("save").onclick=()=>{
+ const a=document.createElement("a");
+ a.href=URL.createObjectURL(new Blob([JSON.stringify(rows)],{type:"application/json"}));
+ a.download="C5-D-K-D-"+name+".json";a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000);
+};
+</script></html>

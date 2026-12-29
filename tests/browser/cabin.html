@@ -1,0 +1,99 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>C5 · Coupled cabin</title>
+<style>body{max-width:68rem;margin:3rem auto;padding:0 1rem;background:#101f28;color:#eff6f1;font:16px/1.55 system-ui}small{color:#94e9d8}h1{line-height:1.15}p{max-width:48rem}button{background:#9fead3;color:#14232e;font:inherit;padding:.7rem;border:none;border-radius:.35rem;margin:.15rem}button:disabled{opacity:.5}table{border-collapse:collapse}td,th{padding:.6rem;border-bottom:1px solid #465b6a;text-align:right}section{overflow:auto}#status{color:#ffdc8e}</style>
+<small>PLASIUS · GPU PHYSICS / AB</small><h1>Coupled cabin impact</h1>
+<p>Choose a shared yard below to follow the crash, debris and a rack of moving targets in one world. The older batch controls run independent cabins. Compare a brittle panel voxel against the same car with subdivision disabled. Each pair runs selective and exhaustive contact tests. Save the measured rows separately for each run. The numerical audit uses the package’s spherical cell proxies.</p>
+<p><label>Schedule <select id="schedule"><option value="baseline">P baseline</option><option value="fused">R fused</option><option value="partitioned">S partitioned</option><option value="grid">Grid · partitioned</option><option value="grid-fused">Grid · fused</option><option value="grid-clock">Grid · folded clock</option><option value="grid-dual">Grid · dual roll</option><option value="grid-mask">Grid · contact bins</option><option value="grid-fast">Grid · combined</option><option value="grid-support">Supported child</option><option value="fused-wall">R fused + wall law</option></select></label>
+<label>Independent cabins <select id="batch" disabled><option>1</option><option>2</option><option>4</option><option>8</option><option>16</option><option>32</option><option>64</option></select></label></p>
+<p>Timing and workgroups cover the whole batch. Hits and children describe one verified copy. Recordings use one cabin. The separate wall control uses the P schedule.</p>
+<button id="one">Brittle</button><button id="intact">No split</button><button id="controls">Both cases</button><button id="save" disabled>Save JSON</button>
+<button id="capture">Record</button><button id="profile">Record with stage timings</button><button id="prior">Wall response only</button>
+<fieldset><legend>Shared world · one cabin and interacting rolling bodies</legend>
+<select id="response" aria-label="Sibling response"><option value="rack">Yard · 6 targets</option><option value="dense">Yard · 15 targets</option><option value="original">Original</option><option value="supported">Supported experiment</option><option value="clipped">Clipped · child 288 regression</option><option value="forecast">Clipped · predicted contact</option></select>
+<label><input type="checkbox" id="exhaustive"> Exhaustive</label>
+<button id="strike">Record scene</button><button id="timing">Benchmark scene</button>
+<p>Rack and dense use one world regardless of the independent batch selector. Each result includes an independent impulse audit. Open the capture in replay.html.</p></fieldset>
+<p role="status" id="status">Keep this tab foregrounded while running.</p>
+<section><table><thead><tr><th>Fixture</th><th>Mode</th><th>Workgroups</th><th>Capsule hits</th><th>Children</th><th>Resident p95</th><th>GPU p95</th></tr></thead><tbody></tbody></table></section>
+<script src="api.js"></script>
+<script>
+const el=id=>document.getElementById(id),buttons=["one","controls","intact"];
+let records=[];
+function lock(active){
+ for(const id of [...buttons,"response","exhaustive","timing","strike","schedule","capture","profile","prior"])el(id).disabled=active;
+ const grid=el("schedule").value.startsWith("grid");for(const o of el("batch").options)o.disabled=!grid&&Number(o.value)>8;if(!grid&&Number(el("batch").value)>8)el("batch").value="1";
+ const single=el("schedule").value==="baseline";
+ if(single)el("batch").value="1";
+ el("batch").disabled=active||single;
+}
+el("schedule").onchange=()=>lock(false);
+const suites={intact:[false],one:[true],controls:[true,false]};
+window.runImpact=async function(suite="controls",onRow=()=>{},mode=el("schedule").value,replicas=Number(el("batch").value)){
+ const rows=[];
+ for(const split of suites[suite]){
+  let prior;
+  for(const reference of [false,true]){
+   const row=await window.api.benchmarkC5Cabin({split,reference,mode,replicas});
+   if(!row.stateMatch||row.trace.length!==240)throw Error("Incomplete impact work");
+   if(prior){
+    if(prior.stateSha256!==row.stateSha256)throw Error("Final state mismatch");
+    for(const [i,sample] of row.trace.entries()){
+     for(const key of Object.keys(sample)){
+      if(!["solves","projections","bondEvaluations","dispatches","workgroups","frameReductions","frameExchanges","candidateVisits"].includes(key)&&sample[key]!==prior.trace[i][key])
+       throw Error("Trace mismatch at tick "+sample.ticks+" for "+key);
+     }
+    }
+   }
+   prior=row;rows.push(row);onRow(row);
+  }
+ }
+ return rows;
+};
+for(const mode of buttons)el(mode).onclick=async()=>{
+ records=[];document.querySelector("tbody").replaceChildren();
+ lock(true);
+ el("save").disabled=true;el("status").textContent="Running…";
+ try{
+  await window.runImpact(mode,r=>{
+   const tr=document.querySelector("tbody").insertRow(),w=r.work;
+   const ms=key=>r.software||r.adapter.isFallbackAdapter!==false?"—":r.resident.summary[key]?.p95?.toFixed(3)??"—";
+   for(const v of [r.mode+" × "+r.replicas+" "+(r.split?"Brittle":"No split"),r.reference?"Full":"Selective",r.batch.workgroups,w.capsuleHits,w.children,ms("totalMs"),ms("gpuMs")])tr.insertCell().textContent=v;
+   records.push(r);el("save").disabled=false;
+   el("status").textContent="Finished "+records.length+" runs";
+  });
+  el("status").textContent="All states and physical traces matched · "+records[0].adapter.vendor+" "+records[0].adapter.architecture;
+ }catch(e){el("status").textContent=String(e);}
+ finally{lock(false);}
+};
+el("save").onclick=()=>{
+ const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([JSON.stringify(records)],{type:"application/json"}));
+ a.download="C5-cabin.json";a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000);
+};
+for(const mode of ["capture","profile","prior"])el(mode).onclick=async()=>{
+ lock(true);
+ el("status").textContent="Recording an independent run…";
+ try{
+ const record=await window.api.captureC5Cabin({profile:mode==="profile",mode:mode==="prior"?"wall":el("schedule").value});
+ const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([JSON.stringify(record)],{type:"application/json"}));
+ a.download="C5-"+(mode==="prior"?"wall":mode)+".json";a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000);
+ el("status").textContent="Captured "+record.frames.length+" frames · "+record.stateSha256;
+ }catch(e){el("status").textContent=String(e);}
+ finally{lock(false);}
+};
+for(const id of ["strike","timing"])el(id).onclick=async()=>{
+ lock(true);
+ el("status").textContent="Verifying debris impulses…";
+ try{
+  const options={response:el("response").value,reference:el("exhaustive").checked};
+  const shared=["rack","dense"].includes(options.response);
+  const r=shared?await (id==="strike"?api.captureC5SharedWorld:api.benchmarkC5SharedWorld)({layout:options.response,reference:options.reference}):options.response==="forecast"?await (id==="strike"?api.captureC5ClippedStrike:api.benchmarkC5ClippedStrike)({reference:options.reference}):await (id==="strike"?api.captureC5DebrisStrike(options):api.benchmarkC5DebrisStrike(options));
+  const a=document.createElement("a");
+  a.href=URL.createObjectURL(new Blob([JSON.stringify(r)],{type:"application/json"}));
+  a.download="C5-"+id+"-"+(shared?options.response:r.audit.forecast?"forecast":r.audit.response)+(r.reference?"-full":"")+".json";
+  a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000);
+  const timing=id==="timing"&&!r.software&&r.adapter.isFallbackAdapter===false?" · resident p95 "+r.resident.summary.totalMs.p95.toFixed(3)+" ms":"";
+  el("status").textContent=(shared?r.audit.world.rigidPairCount+" interacting sphere pairs":r.audit.transfer.hits+" verified impulses")+timing+" · "+r.stateSha256;
+ }catch(e){el("status").textContent=String(e)}
+ finally{lock(false)}
+};
+</script></html>

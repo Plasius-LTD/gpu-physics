@@ -1,0 +1,58 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Impact yard · Plasius</title>
+<style>
+*{box-sizing:border-box}body{background:#070d16;color:#def0f8;margin:0;font:15px system-ui}main{max-width:1400px;margin:auto;padding:2.5vw}
+header,footer,nav{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header{justify-content:space-between}h1{margin:6px 0 18px;font-size:clamp(24px,4vw,48px);letter-spacing:-.055em;font-weight:600}small,b{letter-spacing:.14em;color:#78d8ce;font:600 12px monospace}section{position:relative;aspect-ratio:16/9;overflow:hidden;border:1px solid #20344a;border-radius:14px;background:radial-gradient(ellipse at 60% 40%,#162434,#070e18 82%)}canvas{width:100%;height:100%;position:absolute}#fx{mix-blend-mode:screen}aside{position:absolute;bottom:4%;left:3%;font:13px monospace}progress{position:absolute;bottom:0;width:100%;height:4px;accent-color:#ffae53}nav{padding:16px 0}button,select{font:inherit;border-radius:7px;padding:10px 16px;background:#15273a;color:#eef9ff;border:1px solid #30455b;cursor:pointer}button:first-child{background:#ffbd6d;color:#201410;font-weight:700}button:disabled{opacity:.5}footer{color:#91a8bc;font-size:13px}#info{font:13px monospace;color:#ffc786;margin-left:auto}#tag{max-width:60vw}
+</style>
+<main><header><div><small>PLASIUS / WEBGPU &nbsp; 01</small><h1>Impact yard</h1></div><b id="tag">CONTACT SPARKS</b></header>
+<section><canvas width="1600" height="900" id="base"></canvas><canvas width="1600" height="900" id="fx"></canvas><aside id="clock">Awaiting GPU capture</aside><progress id="bar" value="0" max="240"></progress></section>
+<nav><button id="play">Start</button><button id="reset">Restart</button><select aria-label="Emission" id="mode"><option value="natural">Impact scaled</option><option value="stress">100k stress burst</option></select><select aria-label="Playback" id="speed"><option value="1">1×</option><option value=".5">½×</option><option value=".25">¼×</option></select><span id="info" aria-live="polite">Ready</span></nav>
+<footer>Recorded vehicle and rack · Live GPU sparks · Floor and wall response · 100,000 slots · No particle feedback</footer></main>
+<script id="record" type="application/json">null</script><script src="api.js"></script>
+<script>
+const $=id=>document.getElementById(id),ctx=$("base").getContext("2d"),S=1600/28;
+let scene=JSON.parse($("record").textContent),sim,running=false,busy=false,frame=0,births=0;
+function uv([x,y,z]){return [800+(x+.69*z-2)*S,450-(y-.38*z+.8)*S]}
+function line(a,b,c,w=1){ctx.beginPath();ctx.moveTo(...uv(a));ctx.lineTo(...uv(b));ctx.strokeStyle=c;ctx.lineWidth=w;ctx.stroke()}
+function draw(i){
+ ctx.clearRect(0,0,1600,900);
+ for(let k=-17;k<22;k++){line([k,0,-13],[k,0,23],"#32476055");line([-18,0,k],[3.5,0,k],"#32476055")}
+ for(let z=-6;z<18;z+=2){
+ const a=[3.5,0,z],b=[3.5,0,z+2],c=[3.5,3,z+2],d=[3.5,3,z];
+ ctx.beginPath();[a,b,c,d].forEach(v=>ctx.lineTo(...uv(v)));ctx.closePath();ctx.fillStyle="#25425951";ctx.fill();
+ line(a,d,"#5e95b340");line(a,b,"#76b6cc",2);line(c,d,"#5e95b34a");}
+ if(!scene)return;
+ const coords=scene.frames[i].xyz;
+ const order=coords.map((p,k)=>k).filter(k=>coords[k]).sort((a,b)=>coords[a][2]-coords[b][2]);
+ for(const j of order){const [x,,z]=coords[j];ctx.fillStyle="#010a1450";ctx.beginPath();ctx.ellipse(...uv([x,0,z]),scene.bodies[j].r*S*1.25,5,0,0,7);ctx.fill()}
+ for(const j of order){
+ const b=scene.bodies[j],p=coords[j],[x,y]=uv(p),r=b.r*S;
+ const color=b.kind==="wheel"?"#485368":b.kind==="passenger"?"#fc9963":b.material==="rack"?"#5cf5df":b.kind==="sphere"?"#ffb551":b.kind==="child"?"#ffa453":b.material==="crush"?"#81b6e2":"#83a7c5";
+ const g=ctx.createRadialGradient(x-r*.33,y-r*.48,.01,x,y,r*1.18);g.addColorStop(0,"#f1faff");g.addColorStop(.28,color);g.addColorStop(1,"#081628");
+ ctx.fillStyle=g;ctx.beginPath();
+ if(b.kind==="shell"||b.kind==="child")ctx.roundRect(x-r,y-r,2*r,2*r,r*.22);else ctx.arc(x,y,r,0,7);ctx.fill();
+ }
+ $("bar").value=i;$("clock").textContent=(i/60).toFixed(3)+" s   /   4.000 s";
+}
+function fail(e){running=false;$("info").textContent=e.message;console.error(e)}
+async function start(reset){
+ if(busy)return;busy=true;running=false;
+ try{
+ if(!scene){$("info").textContent="Capturing shared world…";scene=await api.captureC5SharedWorld({layout:"dense"})}
+ if(!sim||reset||frame===240){sim?.close();sim=await api.openImpactSparks(scene,{canvas:$("fx"),stress:$("mode").value==="stress"});frame=births=0;draw(0);
+ $("tag").textContent=(scene.software?"SOFTWARE":"GPU")+" CAPTURE · "+[sim.adapter.vendor,sim.adapter.architecture].join(" ").toUpperCase()}
+ running=true;$("play").textContent="Pause";requestAnimationFrame(tick);
+ }catch(e){fail(e)}finally{busy=false}
+}
+let due=0;
+async function tick(now){
+ if(!running||busy)return;if(now<due-1)return requestAnimationFrame(tick);
+ busy=true;due=Math.max(due+1000/(60*Number($("speed").value)),now);
+ try{const a=await sim.next();frame=a.frame;births+=a.births;draw(frame);
+ if(frame%6===0||a.births){const stats=await sim.inspect();$("info").textContent=stats.live.toLocaleString("en-US")+" live  ·  "+births.toLocaleString("en-US")+" emitted";if(stats.invalid)throw Error("Invalid particle state")}
+ if(frame===240){running=false;$("play").textContent="Replay"}
+ }catch(e){fail(e)}finally{busy=false}if(running)requestAnimationFrame(tick)
+}
+$("play").onclick=()=>{if(running){running=false;$("play").textContent="Resume"}else start(false)};
+$("reset").onclick=$("mode").onchange=()=>{running=false;const restart=()=>busy?requestAnimationFrame(restart):start(true);restart()};draw(0);
+</script></html>
