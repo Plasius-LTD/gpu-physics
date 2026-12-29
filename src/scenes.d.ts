@@ -596,14 +596,14 @@ export interface MaterialYardResult {
   edges:Array<{a:number;b:number;kind:string;limit:number;k:number}>;
   cabin:{parent:number;first:number;wheels:number[];capsules:Vec3[]};
  };
- rows:MaterialYardRow[];
+ ledger?:WallBalance[];hist?:number[];rows:MaterialYardRow[];
  poses:Array<{xyz:number[];spin:number[];failed:number[];split:boolean}>;
  timings:Array<{frame:number;wall:number;submit:number;gpu:number|null}>;
  digest:string;summary:MaterialYardRow;dispatches:number;workgroups:number;
 }
 /** A bounded finite-structure capture or separately timed resident run. */
 export function captureMaterialYard(options?:{
- support?:YardSupport;trial?:YardTrial;speed?:YardSpeed;striped?:boolean;anyImpact?:boolean;striker?:boolean;masks?:boolean;masonry?:boolean;overload?:boolean;exhaustive?:boolean;benchmark?:boolean;
+ ledger?:boolean;support?:YardSupport;trial?:YardTrial;speed?:YardSpeed;striped?:boolean;anyImpact?:boolean;striker?:boolean;masks?:boolean;masonry?:boolean;overload?:boolean;exhaustive?:boolean;benchmark?:boolean;
  control?:"normal"|"ghost"|"unbreakable"|"noShatter";
 }):Promise<MaterialYardResult>;
 interface YardDistribution {median:number;p95:number;max:number}
@@ -624,3 +624,6 @@ export interface SupportAudit {
 export function assessSupport(capture:MaterialYardResult):SupportAudit;
 export function verifySupport(capture:MaterialYardResult):SupportAudit;
 export function assessApproach(capture:MaterialYardResult):{firstHit:number;peak:Record<"panel"|"chassis"|"passenger"|"wheel",number>;failed:number};
+export interface WallBalance {frame:number;original:Vec3;rubble:Vec3;gravity:number;vehicle:Vec3;vehicleRubble:Vec3;deck:Vec3;crates:Vec3}
+export function verifyWallLedger(capture:MaterialYardResult):{first:{step:number;normal:number};peakResidual:number;peakX:number;cumulative:number;final:WallBalance};
+export function yardYawProbe(degrees?:number):{degrees:number;energy:number;peakForce:number;peakLengthError:number;broken:number};

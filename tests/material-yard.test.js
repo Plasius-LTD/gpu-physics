@@ -488,3 +488,49 @@ test("AG gives the braced cage a compliant crush stroke at every speed", () => {
       }
   }
 });
+
+test("AH rejects missing wall contact and an unbalanced fragment ledger", async () => {
+  const { verifyWallLedger } = await import("../src/scenes.js");
+  const rows = Array.from({ length: 121 }, (_, frame) => ({
+    frame,
+    hits: +!!frame,
+    normalImpulse: +!!frame,
+  }));
+  const zero = [0, 0, 0];
+  const ledger = rows.map(({ frame }) => ({
+    frame,
+    original: zero,
+    rubble: [+!!frame, 0, 0],
+    gravity: 0,
+    vehicle: [+!!frame, 0, 0],
+    vehicleRubble: zero,
+    deck: zero,
+    crates: zero,
+  }));
+  const hist = Array(3840).fill(0);
+  hist[0] = 1;
+  const r = { rows, ledger, hist };
+  assert.equal(verifyWallLedger(r).first.step, 1);
+  ledger[30].rubble = [0, 0, 0];
+  assert.throws(() => verifyWallLedger(r), /momentum/);
+  ledger[30].rubble = [1, 0, 0];
+  hist[0] = 0;
+  assert.throws(() => verifyWallLedger(r), /contact/);
+});
+test("AH rigid yaw preserves lengths but exposes axis-dependent bracing", async () => {
+  const { yardYawProbe } = await import("../src/scenes.js");
+  assert.equal(yardYawProbe(0).energy, 0);
+  const a = yardYawProbe(5);
+  assert.ok(
+    a.peakLengthError < 1e-12 &&
+      a.energy > 1 &&
+      a.peakForce > 100 &&
+      a.broken === 0,
+  );
+  assert.ok(Math.abs(a.energy - yardYawProbe(-5).energy) < 1e-7);
+  assert.ok(yardYawProbe(30).broken > 0);
+  await assert.rejects(
+    captureMaterialYard({ ledger: true, benchmark: true }),
+    /mapped masonry/,
+  );
+});

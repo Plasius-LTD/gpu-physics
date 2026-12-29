@@ -560,3 +560,9 @@ const trace = await captureMaterialYard({
 });
 console.log(verifySupport(trace));
 ```
+
+For the [material yard](docs/design/material-yard.md), add `ledger: true` to a
+mapped masonry impact and call `verifyWallLedger(capture)` from `/scenes`.
+This distinguishes signed momentum transfer including rubble from the older
+normal impulse counter. Use `yardYawProbe(5)` to quantify the straight-line
+model's resistance to rigid yaw. Neither diagnostic changes the load ramp.

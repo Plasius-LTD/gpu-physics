@@ -244,3 +244,37 @@ late jitter within 3 mm (1 mm for wall and deck), final travel within 40 mm,
 late vertical speed within 0.12 m/s, no energy rise above 0.05 J and no
 permanent set, damage or failure. No substep trajectory guarantee is inferred
 from recorded poses. The solver still uses 16 microsteps per 120 Hz tick.
+
+### AH · Contact impulses and momentum balance
+
+The historical load ramp remains a separate regression check. Its scalar
+`normalImpulse` sums the magnitude of each normal impulse between a vehicle
+slot and a wall or post slot at 1/1024 N s resolution (truncation per event).
+A detached whole brick retains its slot. An eight-way split retires that slot.
+The counter excludes rubble, friction, contact direction, deck reactions,
+crate contacts and the separate capsule pathway. It cannot be interpreted
+as the wall's net momentum. For example, a perfectly inelastic hit against
+an effectively anchored wall can stop a mass m moving at 6 m/s with 6m N s.
+A breakthrough at 12 m/s leaving 9 m/s needs only 3m N s net deceleration.
+This example does not establish the cause of a particular recorded reversal.
+
+Use `ledger: true` on mapped masonry impacts only. The package records all
+3,840 original normal impulse totals per microstep, including simultaneous
+first contacts, and cross-boundary signed xyz impulses at 1/65536 N s
+resolution. The free body includes posts, original masonry and every
+descendant, irrespective of attachment. A ledger records impulses on this
+body from vehicle (original slots and rubble separately), deck including
+mounts, and crates. Internal bonds and collisions cancel by construction.
+The probe independently sums active masses times velocities at each recorded
+frame and subtracts gravity and all four input vectors. Its 0.25 N s limit
+is absolute for these fixtures. Signed counters are bounded to ±32,768 N s
+per component. No arbitrary scene support is implied. Compare all original
+poses, rows and the original raw state digest with diagnostics disabled and
+compare the extra records between exhaustive and selective runs. Extra
+telemetry is outside the original digest and excluded from timing.
+
+`yardYawProbe` evaluates the vehicle spring law at zero relative velocity
+under a uniform rotation about Y. Lengths are unchanged. The finite transverse
+links use fixed reference directions and resist even a rigid rotation. The
+fixture is limited to straight impacts. A general vehicle needs local rotating
+frames and objective strain and damping, including angular momentum tests.

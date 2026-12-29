@@ -269,6 +269,7 @@ export function materialShader(
   masks = false,
   striped = false,
   anyImpact = false,
+  ledger = false,
 ) {
   // One owner per 32 possible partners. Masks only exclude pairs if
   // at least one axis cannot overlap even with a maximum 0.5 m partner.
@@ -310,8 +311,26 @@ fn send(i:u32,j:vec3i){
 fn separate(i:u32,f:vec3i){
  atomicAdd(&sums[i].px,f.x);atomicAdd(&sums[i].py,f.y);atomicAdd(&sums[i].pz,f.z);
 }
+${
+  ledger
+    ? `// Free body = brick and post slots plus all of their descendants.
+fn belongs(i:u32)->bool{return (i>=wall&&i<props)||i>=rubble;}
+fn account(w:u32,other:u32,q:vec3i){
+ var slot=select(38u,41u,other>=props);
+ if(other<deck){slot=select(32u,35u,w>=rubble);}
+ for(var k=0u;k<3u;k++){atomicAdd(&logbook[slot+k],bitcast<u32>(q[k]));}
+}`
+    : ""
+}
 fn couple(i:u32,j:u32,f:vec3f){
  let q=vec3i(round(f*scale));send(i,q);send(j,-q);
+ ${
+   ledger
+     ? `if(belongs(i)!=belongs(j)){
+ if(belongs(i)){account(i,j,q);}else{account(j,i,-q);}
+ }`
+     : ""
+ }
 }
 fn count(i:u32){atomicAdd(&logbook[i],1u);}
 fn peak(i:u32,x:f32){atomicMax(&logbook[i],bitcast<u32>(max(0.,x)));}
@@ -490,6 +509,7 @@ fn contact(i:u32,j:u32){
  ${parts.at(-1).kind === "witness" ? "if(i==wall-1u&&j==N-1u&&a.reaction.w>0.){count(25u);}" : ""}
  if(i<deck&&wallCell(j)){
  count(0u);peak(8u,q.w);atomicAdd(&logbook[16],u32(mag*1024.));
+ ${ledger ? "atomicAdd(&logbook[45u+atomicLoad(&logbook[44])],u32(mag*1024.));" : ""}
  if(i==parent){atomicMax(&sums[i].hit,i32(mag*scale));}
  if(person(i)){count(5u);}
  }
@@ -590,6 +610,7 @@ ${
  }
 }
 @compute @workgroup_size(128) fn advance(@builtin(global_invocation_id) id:vec3u){
+ ${ledger ? "if(id.x==0u){count(44u);}" : ""}
  let i=id.x;
  if(i<${striped ? lanes * 48 : masks ? (parts.length > 512 ? 768 : 384) : 1024}u){atomicStore(&bins[i],0u);}
  if(i>=N||sums[i].live==0u){return;}
@@ -720,6 +741,7 @@ export async function captureMaterialYard({
   striker = false,
   support = "original",
   trial = "impact",
+  ledger = false,
 } = {}) {
   if (
     !(masonry && control === "noShatter") &&
@@ -728,6 +750,14 @@ export async function captureMaterialYard({
     throw RangeError("Unknown control");
   if (overload && speed !== 1.5)
     throw RangeError("Use gentle speed for the separate overload fixture");
+  if (
+    ledger &&
+    (!masonry || benchmark || trial !== "impact" || striker || overload)
+  )
+    throw Error("Ledger requires a mapped masonry impact");
+  const records = [],
+    logBytes = ledger ? (45 + 3840) * 4 : 128;
+  let hist;
   if (striped) masks = true;
   if (
     (anyImpact && !masonry) ||
@@ -773,6 +803,7 @@ export async function captureMaterialYard({
         masks,
         striped,
         anyImpact,
+        ledger,
       ),
     });
     const errors = (await module.getCompilationInfo()).messages.filter(
@@ -788,7 +819,7 @@ export async function captureMaterialYard({
       links.byteLength,
       N * 48,
       (1024 + N) * 4,
-      128,
+      logBytes,
     ].map((n) => buf(n, B.STORAGE | B.COPY_SRC | B.COPY_DST));
     const groupLayout = d.createBindGroupLayout({
       entries: buffers.map((_, binding) => ({
@@ -831,7 +862,7 @@ export async function captureMaterialYard({
         ) / 128,
       ),
     ];
-    const bytes = state.byteLength + links.byteLength + 128;
+    const bytes = state.byteLength + links.byteLength + logBytes;
     const stage = buf(bytes, B.MAP_READ | B.COPY_DST);
     const query = d.features.has("timestamp-query")
       ? d.createQuerySet({ type: "timestamp", count: 2 })
@@ -844,7 +875,7 @@ export async function captureMaterialYard({
     const reset = () => {
       d.queue.writeBuffer(buffers[0], 0, state);
       d.queue.writeBuffer(buffers[1], 0, links);
-      d.queue.writeBuffer(buffers[4], 0, new Uint32Array(32));
+      d.queue.writeBuffer(buffers[4], 0, new Uint32Array(logBytes / 4));
     };
     reset();
     const snap = async (frame) => {
@@ -858,8 +889,14 @@ export async function captureMaterialYard({
       await stage.mapAsync(M.READ);
       const raw = stage.getMappedRange().slice();
       stage.unmap();
-      const floats = new Float32Array(raw),
-        words = new Uint32Array(raw, bytes - 128);
+      const floats = new Float32Array(raw, 0, (bytes - logBytes + 128) / 4),
+        words = new Uint32Array(raw, bytes - logBytes);
+      if (ledger) {
+        if (words[44] !== 32 * frame) throw Error("Missing ledger step");
+        records.push(wallBalance(model, floats, words, frame));
+        if (frame === duration)
+          hist = Array.from(words.slice(45), (q) => q / 1024);
+      }
       const record = inspectYard(model, frame, floats, words);
       if (
         probe ||
@@ -870,7 +907,7 @@ export async function captureMaterialYard({
       if (!benchmark) poses.push(record.pose);
       if (frame === duration)
         return Array.from(
-          new Uint8Array(await crypto.subtle.digest("SHA-256", raw)),
+          new Uint8Array(await crypto.subtle.digest("SHA-256", floats)),
           (x) => x.toString(16).padStart(2, "0"),
         ).join("");
     };
@@ -939,6 +976,7 @@ export async function captureMaterialYard({
       : null;
     return {
       timing,
+      ...(ledger ? { ledger: records, hist } : {}),
       adapter,
       model,
       rows,
@@ -1681,4 +1719,117 @@ export function assessApproach({ model, rows, poses }) {
     }
   }
   return { firstHit, peak, failed: poses[firstHit - 1].failed.length };
+}
+
+// Independently integrate the masses and velocities in the raw GPU state.
+// Mount forces and deck contacts cross the same free-body boundary.
+function wallBalance(model, f, w, frame) {
+  const original = [0, 0, 0],
+    rubble = [0, 0, 0];
+  let mass = 0;
+  for (let i = model.wall; i < model.parts.length; i++) {
+    if (i >= model.props && i < model.rubble) continue;
+    const k = i * stride,
+      m = f[k + 3],
+      dest = i < model.props ? original : rubble;
+    mass += m;
+    for (let j = 0; j < 3; j++) dest[j] += m * f[k + 4 + j];
+  }
+  const vector = (i) => [0, 1, 2].map((j) => (w[i + j] | 0) / 65536);
+  return {
+    frame,
+    original,
+    rubble,
+    gravity: (-mass * 9.81 * frame) / 60,
+    vehicle: vector(32),
+    vehicleRubble: vector(35),
+    deck: vector(38),
+    crates: vector(41),
+  };
+}
+
+export function verifyWallLedger({ ledger, rows, hist }) {
+  if (
+    ledger?.length !== 121 ||
+    hist?.length !== 3840 ||
+    rows.length !== 121 ||
+    !hist.every((v) => Number.isFinite(v) && v >= 0)
+  )
+    throw Error("Incomplete wall ledger");
+  const first = hist.findIndex((v) => v > 0);
+  if (first < 0 || !rows[120].hits) throw Error("Missing wall contact");
+  let peakResidual = 0,
+    cumulative = 0,
+    peakX = 0;
+  for (const [i, r] of ledger.entries()) {
+    for (let k = (i - 1) * 32; k >= 0 && k < i * 32; k++) cumulative += hist[k];
+    if (
+      r.frame !== i ||
+      rows[i].frame !== i ||
+      cumulative !== rows[i].normalImpulse
+    )
+      throw Error("Missing contact impulse");
+    const err = r.original.map(
+      (x, j) =>
+        x +
+        r.rubble[j] -
+        r.vehicle[j] -
+        r.vehicleRubble[j] -
+        r.deck[j] -
+        r.crates[j] -
+        (j === 1 ? r.gravity : 0),
+    );
+    peakResidual = Math.max(peakResidual, Math.hypot(...err));
+    peakX = Math.max(peakX, r.original[0] + r.rubble[0]);
+    if (
+      err.length !== 3 ||
+      !Number.isFinite(peakResidual) ||
+      peakResidual > 0.25
+    )
+      throw Error("Wall momentum mismatch " + i + " " + peakResidual);
+  }
+  if (!(peakX > 0 && ledger.at(-1).vehicle[0] > 0))
+    throw Error("No forward momentum transfer");
+  return {
+    first: { step: first + 1, normal: hist[first] },
+    peakResidual,
+    peakX,
+    cumulative,
+    final: ledger.at(-1),
+  };
+}
+
+// Zero-velocity, no-gravity constitutive probe. Rotate every rest vector
+// together about +Y. A frame-indifferent elastic model would store zero.
+export function yardYawProbe(degrees = 5) {
+  if (!Number.isFinite(degrees) || Math.abs(degrees) > 180)
+    throw RangeError("Yaw angle");
+  const { edges, deck } = materialYard(1.5, false, true, false, "braced");
+  const angle = (degrees * Math.PI) / 180,
+    c = Math.cos(angle),
+    s = Math.sin(angle);
+  let energy = 0,
+    peakForce = 0,
+    peakLengthError = 0,
+    broken = 0;
+  for (const { a, b, d, k, shear, limit } of edges) {
+    if (a >= deck || b >= deck) continue;
+    const r = [c * d[0] + s * d[2], d[1], -s * d[0] + c * d[2]],
+      len = Math.hypot(...r),
+      rest = Math.hypot(...d);
+    peakLengthError = Math.max(peakLengthError, Math.abs(len - rest));
+    if (!shear) continue;
+    const delta = r.map((v, i) => v - d[i]),
+      dot = delta.reduce((v, x, i) => v + (x * r[i]) / len, 0);
+    if (Math.hypot(...delta) > limit * rest) {
+      broken++;
+      continue;
+    }
+    const force = delta.map(
+      (x, i) => k * (x * shear + ((1 - shear) * dot * r[i]) / len),
+    );
+    energy += 0.5 * delta.reduce((v, x, i) => v + x * force[i], 0);
+    peakForce = Math.max(peakForce, Math.hypot(...force));
+  }
+  return { degrees, energy, peakForce, peakLengthError, broken };
 }

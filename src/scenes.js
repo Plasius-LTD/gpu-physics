@@ -199,4 +199,4 @@ export {benchmarkVoxelIslands} from "./scenes/islands.js";
 export { benchmarkVoxelLattice } from "./scenes/lattice.js";
 export { benchmarkC5Impact, benchmarkC5Cabin, captureC5Cabin, profileC5Grid, diagnoseC5Cabin, diagnoseC5Fragments, verifyC5DebrisStrike, captureC5DebrisStrike, benchmarkC5DebrisStrike, diagnoseC5Grid, benchmarkC5RigidImpact, diagnoseC5GroundTorque, captureC5SharedWorld, benchmarkC5SharedWorld, verifyC5MissingContact, verifyC5ClippedContacts, verifyC5ClippedStrike, captureC5ClippedStrike, benchmarkC5ClippedStrike, verifyRollingFloor } from "./scenes/impact.js";
 export { openImpactSparks, benchmarkImpactSparks, verifyImpactSparks } from "./scenes/sparks.js";
-export { assessApproach, assessSupport, verifySupport, verifyBrickStrike, verifyMasonry, verifyDeckOverload, captureMaterialYard, compareMaterialYard, verifyYardRamp, verifyYardOpening } from "./scenes/material-yard.js";
+export { yardYawProbe, verifyWallLedger, assessApproach, assessSupport, verifySupport, verifyBrickStrike, verifyMasonry, verifyDeckOverload, captureMaterialYard, compareMaterialYard, verifyYardRamp, verifyYardOpening } from "./scenes/material-yard.js";

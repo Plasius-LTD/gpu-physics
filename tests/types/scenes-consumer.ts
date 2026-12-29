@@ -103,3 +103,6 @@ import {verifyBrickStrike} from "@plasius/gpu-physics/scenes";
 void captureMaterialYard({speed:1.5,masonry:true,striped:true,anyImpact:true,striker:true}).then(verifyBrickStrike);
 import {assessSupport, verifySupport} from "@plasius/gpu-physics/scenes";
 void captureMaterialYard({speed:1.5,masonry:true,striped:true,anyImpact:true,support:"braced",trial:"rest"}).then(r=>[assessSupport(r).maximum.panel,verifySupport(r).jitter]);
+import {verifyWallLedger,yardYawProbe} from "@plasius/gpu-physics/scenes";
+void captureMaterialYard({ledger:true,masonry:true,anyImpact:true,support:"braced",striped:true}).then(verifyWallLedger);
+void yardYawProbe(5).peakForce;
