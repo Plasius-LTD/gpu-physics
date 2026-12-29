@@ -7,6 +7,7 @@
 - Added baseline tests and migration documentation.
 
 ## [Unreleased]
+- Add opt-in work accounting, contact impulse witnesses, a finite steel reaction fixture and a separate rate-limited damping experiment (#48).
 - Add opt-in progressive front-bay folding, permanent rail shortening and energy diagnostics for the finite masonry yard (#48).
 - Add experimental axial vehicle bracing and isolated WebGPU rigid spin and loaded force checks (#48).
 - Audit momentum across brick subdivision and expose the fixed-axis yaw limitation of the material yard (#48).

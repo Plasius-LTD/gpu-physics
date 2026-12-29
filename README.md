@@ -587,3 +587,9 @@ const run = await captureMaterialYard({
 });
 console.log(assessCrush(run));
 ```
+
+For a separate mechanism audit, add `energyAudit: true` to the mapped
+ledger example and call `verifyYardWork(run)` from the same entry.
+The [work ledger](docs/design/material-yard.md) separates contact, damping,
+retained deformation and numerical terms. For the supported steel witness
+choose 6 m/s. The 12 m/s steel stress case failed energy balance locally.

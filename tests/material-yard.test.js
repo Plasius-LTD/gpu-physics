@@ -682,3 +682,92 @@ test("AJ reject spring-back, premature work and no plastic work despite a collis
   assert.throws(() => verifyCrush([a, b, c], ref), /history/);
   assert.throws(() => verifyCrush([b, a, c], ref), /ramp/);
 });
+test("AK barrier has finite supports and keeps vehicle geometry", () => {
+  const a = materialYard(12, false, false, false, "fold"),
+    b = materialYard(12, false, false, false, "fold", true);
+  assert.deepEqual(a.parts.slice(0, a.wall), b.parts.slice(0, b.wall));
+  assert.ok(b.parts[b.wall].m > a.parts[a.wall].m);
+  const mounts = b.edges.filter((e) => e.kind === "mount");
+  assert.ok(mounts.length > 0 && mounts.every((e) => e.k > 1e6 && e.limit < 1));
+});
+import { verifyYardWork, checkContact } from "../src/scenes/yard-work.js";
+test("AK independent contact reconstruction rejects erroneous direction or magnitude", () => {
+  const w = {
+    normal: [1, 0, 0],
+    velocity: [-1, 0, 0],
+    depth: 0.01,
+    inv: 0.5,
+    impulse: 0.67 * (0.21 * 19.2 + 1) * 2,
+  };
+  assert.ok(checkContact(w) < 1e-6);
+  for (const change of [
+    { normal: [-1, 0, 0] },
+    { impulse: 0 },
+    { impulse: w.impulse + 1 },
+    { depth: 0 },
+  ])
+    assert.throws(() => checkContact({ ...w, ...change }), /impulse/);
+  assert.throws(() => verifyYardWork({}), /Incomplete/);
+});
+import { readBudget, workSize } from "../src/scenes/yard-work.js";
+test("AK simultaneous work closes against independent state and rejects omitted friction", () => {
+  const m = materialYard(12, false, true, false, "fold"),
+    { state, links } = crushInput(m);
+  const f = new Float32Array(state.length + links.length);
+  f.set(state);
+  f.set(links, state.length);
+  const words = new Uint32Array(workSize(m.parts.length, m.edges.length));
+  const initial = readBudget(m, f, words, { frame: 0 });
+  const rows = Array.from({ length: 121 }, (_, frame) => ({
+    energy: frame ? 1 - 22 / initial.kinetic : 1,
+    crush: { vehicleJ: initial.kinetic - 22, nose: 1.2, plasticJ: 0 },
+  }));
+  const last = {
+    ...initial,
+    kinetic: initial.kinetic - 22,
+    work: [...initial.work],
+  };
+  last.work[4] = -22;
+  const inv = 1 / m.parts[0].m + 1 / m.parts[m.wall].m;
+  const w = {
+    step: 1,
+    i: 0,
+    j: m.wall,
+    normal: [1, 0, 0],
+    velocity: [-2, 0, 0],
+    depth: 0.01,
+    inv,
+    impulse: (0.67 * (0.21 * 19.2 + 2)) / inv,
+  };
+  const budgets = [
+    initial,
+    { ...last, witnesses: [w] },
+    ...Array(119).fill(last),
+  ];
+  const ledger = rows.map(() => ({ vehicle: [0], vehicleRubble: [0] }));
+  const c = { model: m, rows, budgets, ledger };
+  assert.equal(verifyYardWork(c).channels.frictionOther, 22);
+  last.work[4] = 0;
+  assert.throws(() => verifyYardWork(c), /Kinetic/);
+  last.work[4] = -22;
+  last.elastic += 1;
+  assert.throws(() => verifyYardWork(c), /Mechanical/);
+  last.elastic -= 1;
+  budgets[1].witnesses = [];
+  assert.throws(() => verifyYardWork(c), /Missing contact/);
+  words[3885 + 38] = 1;
+  assert.throws(() => readBudget(m, f, words, { frame: 0 }), /channel/);
+});
+import { unwrapBarrier } from "../src/scenes/material-yard.js";
+test("AK unwrap signed barrier reaction independently of state momentum", () => {
+  const sample = (y) => ({
+    deck: [0, y, 0],
+    vehicle: [],
+    vehicleRubble: [],
+    crates: [],
+  });
+  const next = sample(-32760);
+  unwrapBarrier(next, sample(32750));
+  assert.equal(next.deck[1], 32776);
+  assert.throws(() => unwrapBarrier(sample(17000), sample(0)), /out of range/);
+});

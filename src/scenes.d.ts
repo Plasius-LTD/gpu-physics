@@ -592,19 +592,19 @@ export interface MaterialYardResult {
  timing:{wall:YardDistribution;gpu:YardDistribution|null;submit:YardDistribution}|null;
  adapter:AdapterDetails;
  model:{
-  strikeTarget?:number;bricks?:number[];rubble?:number;overload?: boolean; speed:YardSpeed|0|0.6; support?:YardSupport;probe?:Exclude<YardTrial,"impact">;pulse?:number; deck:number; wall:number; props:number;
+  rateLimited?:boolean;barrier?:boolean;strikeTarget?:number;bricks?:number[];rubble?:number;overload?: boolean; speed:YardSpeed|0|0.6; support?:YardSupport;probe?:Exclude<YardTrial,"impact">;pulse?:number; deck:number; wall:number; props:number;
   parts:Array<{p:Vec3;r:number;m:number;box:boolean;kind:string}>;
   edges:Array<{a:number;b:number;kind:string;limit:number;k:number}>;
   cabin:{parent:number;first:number;wheels:number[];capsules:Vec3[]};
  };
- ledger?:WallBalance[];hist?:number[];rows:MaterialYardRow[];
+ budgets?:YardBudget[];ledger?:WallBalance[];hist?:number[];rows:MaterialYardRow[];
  poses:Array<{xyz:number[];spin:number[];failed:number[];split:boolean}>;
  timings:Array<{frame:number;wall:number;submit:number;gpu:number|null}>;
  digest:string;summary:MaterialYardRow;dispatches:number;workgroups:number;
 }
 /** A bounded finite-structure capture or separately timed resident run. */
 export function captureMaterialYard(options?:{
- measureCrush?:boolean;ledger?:boolean;support?:YardSupport;trial?:YardTrial;speed?:YardSpeed;striped?:boolean;anyImpact?:boolean;striker?:boolean;masks?:boolean;masonry?:boolean;overload?:boolean;exhaustive?:boolean;benchmark?:boolean;
+ rateLimited?:boolean;energyAudit?:boolean;barrier?:boolean;measureCrush?:boolean;ledger?:boolean;support?:YardSupport;trial?:YardTrial;speed?:YardSpeed;striped?:boolean;anyImpact?:boolean;striker?:boolean;masks?:boolean;masonry?:boolean;overload?:boolean;exhaustive?:boolean;benchmark?:boolean;
  control?:"normal"|"ghost"|"unbreakable"|"noShatter"|"elastic";
 }):Promise<MaterialYardResult>;
 interface YardDistribution {median:number;p95:number;max:number}
@@ -628,8 +628,17 @@ export function assessApproach(capture:MaterialYardResult):{firstHit:number;peak
 export interface WallBalance {frame:number;original:Vec3;rubble:Vec3;gravity:number;vehicle:Vec3;vehicleRubble:Vec3;deck:Vec3;crates:Vec3}
 export function verifyWallLedger(capture:MaterialYardResult):{first:{step:number;normal:number};peakResidual:number;peakX:number;cumulative:number;final:WallBalance};
 export function yardYawProbe(degrees?:number):{degrees:number;energy:number;peakForce:number;peakLengthError:number;broken:number};
-export function verifyYardTruss(support?:"truss"|"fold"):Promise<{adapter:AdapterDetails;radial:Array<{direction:Vec3;speed:number;damping:number;a:Vec3;b:Vec3;power:number;off:Vec3[];rejected:boolean}>;samples:Array<{axis:Vec3;degrees:number;load:number;energy:number;strain:number;error:number;net:number;torque:number;peak:number}>}>;
+export function verifyYardTruss(support?:"truss"|"fold",rateLimited?:boolean):Promise<{adapter:AdapterDetails;radial:Array<{direction:Vec3;speed:number;damping:number;a:Vec3;b:Vec3;power:number;off:Vec3[];rejected:boolean}>;samples:Array<{axis:Vec3;degrees:number;load:number;energy:number;strain:number;error:number;net:number;torque:number;peak:number}>}>;
 export type CrushSample = Record<"nose"|"intrusion"|"vehicleJ"|"wallJ"|"rubbleJ"|"mass"|"x"|"v"|"plasticJ"|"yields"|"tears",number>&{railSet:number|null};
 export type CrushAudit = Record<"mass"|"incidentJ"|"nose"|"peakCrush"|"endCrush"|"peakIntrusion"|"peakWallAndRubbleJ"|"peakRubbleJ"|"endVehicleJ"|"netMechanicalLossJ"|"peakDecel"|"exitSpeed"|"travelFromHit"|"yields"|"tears"|"normalImpulse",number>&{firstStop:number|null;plasticJ:number|null;permanentRailSet:number|null};
 export function assessCrush(capture:MaterialYardResult):CrushAudit;
 export function verifyCrush(ramp:MaterialYardResult[],baseline:MaterialYardResult):true;
+export interface YardBudget {
+ kinetic:number;potential:number;elastic:number;work:number[];release:number;failure:number;
+ witnesses:Array<{step:number;i:number;j:number;normal:Vec3;velocity:Vec3;depth:number;inv:number;impulse:number}>;
+}
+export interface YardWork {
+ loss:number;reported:number;channels:Record<string,number>;numerical:number;peakResidual:number;samples:number;maxContactError:number;peakForce:number;
+ curve:Array<{frame:number;forward:number;force:number;crush:number;plasticJ:number;kinetic:number;wallJ:number}>;
+}
+export function verifyYardWork(capture:MaterialYardResult):YardWork;

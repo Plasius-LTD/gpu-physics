@@ -1,3 +1,4 @@
+import { workSize, workShader, tallyShader, readBudget } from "./yard-work.js";
 import { sampleCrush } from "./crush-audit.js";
 // Numerical fixture, SI units. One world and one frozen pose per microstep.
 import { impactMesh } from "./impact.js";
@@ -11,6 +12,7 @@ export function materialYard(
   masonry = false,
   striker = false,
   support = "original",
+  barrier = false,
 ) {
   if (!["original", "seated", "braced", "truss", "fold"].includes(support))
     throw RangeError("Unknown support model");
@@ -344,6 +346,23 @@ export function materialYard(
           );
         if (z > -5) tie(i, i - 1, "mortar", 74000, 0.1, 0, 0.72, 180);
       }
+  if (barrier) {
+    if (masonry || overload || striker)
+      throw Error("Separate barrier required");
+    for (let i = wall; i < parts.length; i++) {
+      parts[i].m = 42;
+      parts[i].kind = "post";
+    }
+    for (const e of edges)
+      if (e.a >= wall) {
+        e.kind = e.kind === "mount" ? "mount" : "steel";
+        e.k = 1500000;
+        e.damping = 1800;
+        e.limit = 0.32;
+        e.shear = 1;
+        e.yieldAt = 0.055;
+      }
+  }
   const props = parts.length;
   for (let n = 0; n < 3; n++)
     for (let j = 0; j < 8; j++) {
@@ -407,13 +426,14 @@ export function materialYard(
 }
 
 export function materialShader(
-  { parts, edges, cabin, wall, props, car, bricks, rubble, probe },
+  { parts, edges, cabin, wall, props, car, bricks, rubble, probe, rateLimited },
   exhaustive = false,
   control = "normal",
   masks = false,
   striped = false,
   anyImpact = false,
   ledger = false,
+  work = false,
 ) {
   // One owner per 32 possible partners. Masks only exclude pairs if
   // at least one axis cannot overlap even with a maximum 0.5 m partner.
@@ -458,16 +478,18 @@ fn separate(i:u32,f:vec3i){
 ${
   ledger
     ? `// Free body = brick and post slots plus all of their descendants.
-fn belongs(i:u32)->bool{return (i>=wall&&i<props)||i>=rubble;}
+fn belongs(i:u32)->bool{return (i>=wall&&i<props)||i>=${bricks ? "rubble" : "N"};}
 fn account(w:u32,other:u32,q:vec3i){
  var slot=select(38u,41u,other>=props);
- if(other<deck){slot=select(32u,35u,w>=rubble);}
+ if(other<deck){slot=select(32u,35u,w>=${bricks ? "rubble" : "N"});}
  for(var k=0u;k<3u;k++){atomicAdd(&logbook[slot+k],bitcast<u32>(q[k]));}
 }`
     : ""
 }
+${work ? "var<private> booked:vec3i;" : ""}
 fn couple(i:u32,j:u32,f:vec3f){
  let q=vec3i(round(f*scale));send(i,q);send(j,-q);
+ ${work ? "booked=q;" : ""}
  ${
    ledger
      ? `if(belongs(i)!=belongs(j)){
@@ -477,6 +499,7 @@ fn couple(i:u32,j:u32,f:vec3f){
  }
 }
 fn count(i:u32){atomicAdd(&logbook[i],1u);}
+ ${work ? `${workShader}` : ""}
 fn peak(i:u32,x:f32){atomicMax(&logbook[i],bitcast<u32>(max(0.,x)));}
 fn neck(){
  let a=s[197].p.xyz-s[196].p.xyz;let b=s[195].p.xyz-s[196].p.xyz;
@@ -484,7 +507,8 @@ fn neck(){
  let gh=cross(a,n)/max(dot(a,a),1e-8);let gp=cross(n,b)/max(dot(b,b),1e-8);
  let rate=dot(gh,s[197].v.xyz-s[196].v.xyz)+dot(gp,s[195].v.xyz-s[196].v.xyz);
  let j=-(1300.*(atan2(length(normal),dot(a,b))-2.968346987)+11.*rate)*dt;
- couple(197u,196u,gh*j);couple(195u,196u,gp*j);
+ couple(197u,196u,gh*j);${work ? "share(197u,196u,6u,booked);" : ""}couple(195u,196u,gp*j);
+ ${work ? `share(195u,196u,6u,booked);` : ""}
 }
 @compute @workgroup_size(128) fn evaluate(@builtin(global_invocation_id) id:vec3u){
  let i=id.x;
@@ -519,8 +543,9 @@ fn neck(){
  }
  if(i>=E){return;}
  var e=bonds[i];if(e.log.x== -1.){return;}
+ ${work ? `let loss=3885u+56u*N+2u*i;` : ""}
  let a=u32(e.ends.x);let b=u32(e.ends.y);
- if(s[a].p.w==0.||s[b].p.w==0.){bonds[i].log.x=-1.;return;}
+ if(s[a].p.w==0.||s[b].p.w==0.){${work ? "saveWork(loss,e.log.w);" : ""}bonds[i].log.x=-1.;return;}
  let d=s[b].p.xyz-s[a].p.xyz;let v=s[b].v.xyz-s[a].v.xyz;
  let L=max(1e-6,length(d));let n=d/L;let rest=e.axis.w;
  let shear=e.law.y;
@@ -541,8 +566,16 @@ fn neck(){
  e.log.z+=e.ends.z*change*(onset+hard*(prior+.5*change));
  e.log.x= -shortening;
  e.log.w=.5*e.ends.z*extension*extension;
- if(extension>rest*e.ends.w&&${control !== "unbreakable"}){e.log.x=-1.;e.log.w=0.;}
- else{couple(a,b,n*((e.ends.z*extension+e.law.z*dot(n,v))*dt));}
+ if(extension>rest*e.ends.w&&${control !== "unbreakable"}){${work ? "saveWork(loss+1u,e.log.w);" : ""}e.log.x=-1.;e.log.w=0.;}
+ else{
+ ${
+   rateLimited
+     ? `let cap=.25*e.ends.z*(onset+hard*shortening);
+ let viscous=clamp(e.law.z*dot(n,v),-cap,cap);
+ couple(a,b,n*((e.ends.z*extension+viscous)*dt));`
+     : "couple(a,b,n*((e.ends.z*extension+e.law.z*dot(n,v))*dt));"
+ }
+ ${work ? `book(a,b,11u,n*(${rateLimited ? "viscous" : "e.law.z*dot(n,v)"}*dt));` : ""}}
  bonds[i].log=e.log;return;
  }`
      : ""
@@ -558,11 +591,13 @@ fn neck(){
  let demand=max(slipDamage,max(opening/.010,-opening/.055));
  e.log.y=max(e.log.y,demand);
  e.log.z=max(e.log.z,clamp((demand-.55)/.45,0.,1.));
+ ${work ? `let increment=e.log.z-bonds[i].log.z; saveWork(loss+1u,.5*increment*e.ends.z*(select(1.35,1.,opening>=0.)*opening*opening+.75*dot(slip,slip)));` : ""}
  if(e.log.z>=1.&&${control !== "unbreakable"}){e.log.x=-1.;e.log.w=0.;bonds[i].log=e.log;return;}
  let intact=select(1.-e.log.z,1.,${control === "unbreakable"});
  let normal=select(1.35,1.,opening>=0.)*opening;
  let force=e.ends.z*(normal*face+.75*slip);
  couple(a,b,(force+e.law.z*v)*(intact*dt));
+ ${work ? `book(a,b,2u,e.law.z*v*(intact*dt));` : ""}
  e.log.w=.5*intact*dot(force,disp);bonds[i].log=e.log;return;
  }`
      : ""
@@ -572,6 +607,7 @@ fn neck(){
  if((strain>e.ends.w||(shear>0.&&e.log.z>rest*e.ends.w*2.))&&${control !== "unbreakable"}){
  if(wheel(a)){atomicAdd(&logbook[20u+a-191u],1u);}
  if(wheel(b)){atomicAdd(&logbook[20u+b-191u],1u);}
+ ${work ? `saveWork(loss+1u,e.log.w);` : ""}
  e.log.x=-1.;bonds[i].log=e.log;return;
  }
  let yieldAt=e.law.x;
@@ -584,7 +620,8 @@ fn neck(){
  e.log.x-=change;e.log.z+=change;delta+=n*change;}
  }
  let force=e.ends.z*mix(n*dot(n,delta),delta,shear)+e.law.z*mix(n*dot(n,v),v,shear);
- couple(a,b,force*dt);e.log.w=.5*e.ends.z*dot(delta,mix(n*dot(n,delta),delta,shear));
+ couple(a,b,force*dt);
+ ${work ? `book(a,b,select(2u,1u,a<deck&&b<deck),e.law.z*mix(n*dot(n,v),v,shear)*dt);` : ""}e.log.w=.5*e.ends.z*dot(delta,mix(n*dot(n,delta),delta,shear));
  bonds[i]=e;
 }
 // Normal points from A to B. Signed interior response uses the nearest face.
@@ -672,6 +709,15 @@ fn contact(i:u32,j:u32){
  let slip=velocity-n*vn;impulse-=slip*min(.26*mag/max(length(slip),1e-7),.24/inv);
  }
  couple(j,i,impulse);
+ ${
+   work
+     ? `let normalQ=vec3i(round(n*mag*scale)); share(j,i,select(3u,7u,i<deck&&(wallCell(j)||j>=props+24u)),normalQ);var kind=4u;
+ if(i>=deck&&i<wall&&j>=wall){kind=10u;}
+ if(i<deck&&(wallCell(j)||j>=props+24u)){kind=8u;}
+ if(wheel(i)){kind=9u;}
+ share(j,i,kind,booked-normalQ);if(i<deck&&wallCell(j)){observe(i,j,q,velocity,inv,mag);}`
+     : ""
+ }
  ${parts.at(-1).kind === "witness" ? "if(i==wall-1u&&j==N-1u&&a.reaction.w>0.){count(25u);}" : ""}
  if(i<deck&&wallCell(j)){
  count(0u);peak(8u,q.w);atomicAdd(&logbook[16],u32(mag*1024.));
@@ -772,7 +818,8 @@ ${
  let inv=1./s[i].p.w+(1.-u)*(1.-u)/s[a].p.w+u*u/s[b].p.w;
  let f=q.xyz*(.7*max(0.,.18*q.w/dt-dot(q.xyz,rel))/inv);
  ${anyImpact ? "if(dot(q.xyz,rel)< -8.){pressureAt(i,length(f),link.z,false);}" : ""}
- if(any(f!=vec3f(0))){couple(a,i,f*(1.-u));couple(b,i,f*u);count(6u);peak(12u,q.w);}
+ if(any(f!=vec3f(0))){couple(a,i,f*(1.-u));${work ? "share(a,i,5u,booked);" : ""}couple(b,i,f*u);
+ ${work ? `share(b,i,5u,booked);` : ""}count(6u);peak(12u,q.w);}
  }
 }
 @compute @workgroup_size(128) fn advance(@builtin(global_invocation_id) id:vec3u){
@@ -781,7 +828,7 @@ ${
  if(i<${striped ? lanes * 48 : masks ? (parts.length > 512 ? 768 : 384) : 1024}u){atomicStore(&bins[i],0u);}
  if(i>=N||sums[i].live==0u){return;}
  var a=s[i];let m=a.p.w;
- let j=vec3f(vec3i(atomicExchange(&sums[i].x,0),atomicExchange(&sums[i].y,0),atomicExchange(&sums[i].z,0)))/scale;
+ let gathered=vec3i(atomicExchange(&sums[i].x,0),atomicExchange(&sums[i].y,0),atomicExchange(&sums[i].z,0));let j=vec3f(gathered)/scale;
  var ext=vec3f(0);
  if(i>=deck&&i<wall&&a.reaction.w==0.){
  let def=a.p.xyz-a.rest.xyz;
@@ -799,10 +846,12 @@ ${
      : ""
  }
  var v=a.v.xyz+(j+ext)/m;v.y-=9.81*dt;
+ ${work ? `${tallyShader}` : ""}
  peak(13u,length(v)*dt);
  if(wheel(i)){
  let torque=vec3f(vec3i(atomicExchange(&sums[i].tx,0),atomicExchange(&sums[i].ty,0),atomicExchange(&sums[i].tz,0)))/scale;
  let w=a.spin.xyz+torque/(.4*m*a.v.w*a.v.w);
+ ${work ? `saveWork(item(i)+35u,dot(.5*(w+a.spin.xyz),torque));` : ""}
  a.spin=vec4f(w,a.spin.w+w.z*dt);
  }
  let projection=vec3f(vec3i(atomicExchange(&sums[i].px,0),atomicExchange(&sums[i].py,0),atomicExchange(&sums[i].pz,0)))/(1048576.*m);
@@ -909,6 +958,9 @@ export async function captureMaterialYard({
   support = "original",
   trial = "impact",
   measureCrush = false,
+  rateLimited = false,
+  energyAudit = false,
+  barrier = false,
   ledger = false,
 } = {}) {
   if (
@@ -921,11 +973,23 @@ export async function captureMaterialYard({
     throw RangeError("Use gentle speed for the separate overload fixture");
   if (
     ledger &&
-    (!masonry || benchmark || trial !== "impact" || striker || overload)
+    ((!masonry && !barrier) ||
+      benchmark ||
+      trial !== "impact" ||
+      striker ||
+      overload)
   )
-    throw Error("Ledger requires a mapped masonry impact");
+    throw Error("Ledger requires a mapped masonry impact or supported barrier");
+  if (energyAudit && (!ledger || support !== "fold"))
+    throw Error("Use a mapped fold ledger");
+  if (
+    barrier &&
+    (masonry || trial !== "impact" || overload || striker || support !== "fold")
+  )
+    throw Error("Separate fold barrier required");
   const records = [],
-    logBytes = ledger ? (45 + 3840) * 4 : 128;
+    budgets = [];
+  let logBytes = ledger ? (45 + 3840) * 4 : 128;
   let hist;
   if (striped) masks = true;
   if (
@@ -942,8 +1006,21 @@ export async function captureMaterialYard({
     throw RangeError(
       "Use a mapped 1.5 m/s masonry input for resilience trials",
     );
-  const model = materialYard(speed, overload, masonry, striker, support),
+  const model = materialYard(
+      speed,
+      overload,
+      masonry,
+      striker,
+      support,
+      barrier,
+    ),
     { parts, edges } = model;
+  if (rateLimited) {
+    if (support !== "fold") throw Error("Rate limit requires folding links");
+    model.rateLimited = true;
+  }
+  if (barrier) model.barrier = true;
+  if (energyAudit) logBytes = 4 * workSize(parts.length, edges.length);
   if (support !== "original") model.support = support;
   const duration = trial === "rest" ? 240 : frames;
   if (probe) {
@@ -973,6 +1050,7 @@ export async function captureMaterialYard({
         striped,
         anyImpact,
         ledger,
+        energyAudit,
       ),
     });
     const errors = (await module.getCompilationInfo()).messages.filter(
@@ -1062,9 +1140,11 @@ export async function captureMaterialYard({
         words = new Uint32Array(raw, bytes - logBytes);
       if (ledger) {
         if (words[44] !== 32 * frame) throw Error("Missing ledger step");
-        records.push(wallBalance(model, floats, words, frame));
+        const next = wallBalance(model, floats, words, frame);
+        if (barrier && frame) unwrapBarrier(next, records.at(-1));
+        records.push(next);
         if (frame === duration)
-          hist = Array.from(words.slice(45), (q) => q / 1024);
+          hist = Array.from(words.slice(45, 3885), (q) => q / 1024);
       }
       const record = inspectYard(model, frame, floats, words);
       if (support === "fold" || measureCrush)
@@ -1077,6 +1157,8 @@ export async function captureMaterialYard({
           !overload)
       )
         record.row.stability = measureSupport(model, floats, record.row);
+      if (energyAudit)
+        budgets.push(readBudget(model, floats, words, record.row));
       rows.push(record.row);
       if (!benchmark) poses.push(record.pose);
       if (frame === duration)
@@ -1135,7 +1217,16 @@ export async function captureMaterialYard({
       if (summary.hits) throw Error("Contact contaminated free-motion probe");
     } else if (striker) verifyBrickStrike({ model, summary, rows, poses });
     else if (overload) verifyDeckOverload({ model, summary, poses });
-    else {
+    else if (barrier) {
+      if (
+        !summary.hits ||
+        !summary.flex ||
+        !summary.deflection ||
+        !summary.normalImpulse ||
+        Math.abs(summary.reaction[0]) < 1
+      )
+        throw Error("Missing barrier resistance");
+    } else {
       if (masonry && control === "noShatter") verifyMasonry({ model, summary });
       qualifyYard(summary);
       if (masonry) verifyMasonry({ model, poses, summary });
@@ -1150,6 +1241,7 @@ export async function captureMaterialYard({
       : null;
     return {
       timing,
+      ...(energyAudit ? { budgets } : {}),
       ...(ledger ? { ledger: records, hist } : {}),
       adapter,
       model,
@@ -1902,7 +1994,7 @@ function wallBalance(model, f, w, frame) {
     rubble = [0, 0, 0];
   let mass = 0;
   for (let i = model.wall; i < model.parts.length; i++) {
-    if (i >= model.props && i < model.rubble) continue;
+    if (i >= model.props && i < (model.rubble ?? model.parts.length)) continue;
     const k = i * stride,
       m = f[k + 3],
       dest = i < model.props ? original : rubble;
@@ -2006,4 +2098,18 @@ export function yardYawProbe(degrees = 5) {
     peakForce = Math.max(peakForce, Math.hypot(...force));
   }
   return { degrees, energy, peakForce, peakLengthError, broken };
+}
+
+// The 3234 kg witness accumulates more than 32768 N s of vertical
+// reaction. Only per-frame increments fit the signed 16.16 counter.
+export function unwrapBarrier(next, previous) {
+  for (const key of ["vehicle", "vehicleRubble", "deck", "crates"]) {
+    next[key] = next[key].map((x, j) => {
+      const prior = previous[key][j];
+      const increment = (((x - prior) * 65536) | 0) / 65536;
+      if (Math.abs(increment) > 16000)
+        throw Error("Barrier impulse increment out of range");
+      return prior + increment;
+    });
+  }
 }

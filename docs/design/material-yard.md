@@ -375,3 +375,52 @@ stored spring energy. Peaks occur at different times and cannot be added
 to infer dissipation. Use `verifyWallLedger` for signed impulses. The old
 normal counter sums contact magnitudes. The original ramp is reported separately.
 Do not infer injury or calibrated structural resistance from these diagnostics.
+
+## AK • Mechanical work audit
+
+Use `captureMaterialYard({support:"fold",speed:12,masonry:true,anyImpact:true,
+striped:true,ledger:true,energyAudit:true})` and pass the mapped capture
+to `verifyYardWork`, `verifyWallLedger` and `assessCrush`. Repeat without
+energyAudit for comparison. Never use the instrumented run for timing.
+
+For every active cell on every substep, accumulate each quantized impulse
+channel and check its sum exactly against the solver's velocity update.
+Work is impulse dotted with the mean of pre- and post-step velocity. This
+splits simultaneous cross terms symmetrically. Include spin work on the
+tyres. Compare with the separate change of kinetic energy reconstructed
+from mapped states every frame. The residual limit is 0.5 J plus 50 ppm of
+incident energy. Independent endpoint inventories of kinetic, gravitational
+and elastic energy must agree with the ordinary energy measurement within
+0.05 J. The numerical residual measures kinetic closure. It does not
+establish integration accuracy. Loss channels are signed joules.
+
+One winning vehicle-wall pair per contacting microstep can be sampled using
+an atomic reservation. Witness order and identity may differ across schedules.
+Reconstruct normal impulse from the pre-contact relative velocity, normal,
+overlap, inverse masses and the same stabilization law. The 60 Hz curve uses
+the change in signed vehicle-to-wall and rubble impulse over 1/60 s. This
+is average forward force, not instantaneous rail force. Do not sum kinetic
+peaks or integrate that external force against a different internal coordinate.
+
+The fracture estimate includes incremental mortar softening and spring
+energy dropped at rupture. Subdivision release reports stored energy of
+links lost when their parent disappears. The split conserves velocity and
+mass and has no calibrated brick surface-energy sink. Unresolved spring
+work includes other plastic creep, discrete integration, projection and
+elastic energy sampling differences. The neck term includes recoverable
+angle work. The gravity residual includes position integration. A small
+kinetic mismatch alone cannot validate a material model.
+
+For the separate 6 m/s barrier use `barrier:true` with masonry and anyImpact
+off. Its 77 steel cells weigh 42 kg each. Finite 1.5 MN/m links have
+1.8 kN s/m damping, 5.5% yield and 32% failure strain. The same supported
+tiles take the reactions. Vertical impulses are unwrapped using signed
+frame increments because total support impulse exceeds the 16.16 range.
+The high-load 12 m/s barrier failed the energy bound in a local stress
+test and remains unqualified. Do not use it as a reference curve.
+
+The optional `rateLimited:true` experiment caps the folding struts' parallel
+dashpot force at one quarter of current flow resistance. This bounds the
+rate contribution at large strain rates and preserves the low-rate slope.
+The quarter fraction is a sensitivity assumption, not fitted data. All
+ordinary AJ inputs retain their original response.
