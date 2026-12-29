@@ -7,6 +7,20 @@
 - Added baseline tests and migration documentation.
 
 ## [Unreleased]
+
+- **Added**
+  - (placeholder)
+
+- **Changed**
+  - (placeholder)
+
+- **Fixed**
+  - (placeholder)
+
+- **Security**
+  - (placeholder)
+
+## [0.2.0] - 2026-12-29
 - Share the folding shader across telemetry modes, audit sliding contact impulses and refine supported-barrier integration (#48).
 - Add opt-in work accounting, contact impulse witnesses, a finite steel reaction fixture and a separate rate-limited damping experiment (#48).
 - Add opt-in progressive front-bay folding, permanent rail shortening and energy diagnostics for the finite masonry yard (#48).
@@ -366,3 +380,4 @@
 [0.1.18]: https://github.com/Plasius-LTD/gpu-physics/releases/tag/v0.1.18
 [0.1.19]: https://github.com/Plasius-LTD/gpu-physics/releases/tag/v0.1.19
 [0.1.20]: https://github.com/Plasius-LTD/gpu-physics/releases/tag/v0.1.20
+[0.2.0]: https://github.com/Plasius-LTD/gpu-physics/releases/tag/v0.2.0
