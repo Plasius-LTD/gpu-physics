@@ -7,6 +7,7 @@
 - Added baseline tests and migration documentation.
 
 ## [Unreleased]
+- Compare striped contact masks against the original masks. Support pressure from either contact partner and a separate nonvehicle impact witness (#48).
 - Add staggered masonry courses, movement damage at mortar interfaces and pressure-driven eight-piece brick fracture (#48).
 - Add optional conservative axis masks and a separate deck overload test to the material yard (#48).
 - Add a finite, breakable material yard with an impact ramp, GPU telemetry and captured replay (#48). Keep the earlier fixed-platen scenes as regression controls.

@@ -538,3 +538,8 @@ The [material yard controls](docs/design/material-yard.md) include optional
 axis masks and a separate overloaded deck corner. The original search is
 the default. The overload uses a real initial impulse and a falling receiver.
 Use the optional `masonry: true` scene and `tests/browser/brickwork.html` for staggered courses and direct-impact shattering.
+
+In the material yard, `striped:true` selects an experimental spatial search.
+`masonry:true, anyImpact:true` applies the pressure test to any incident
+body. For the separate falling-block test add `speed:1.5, striker:true`.
+The original search and vehicle-only reference remain available.

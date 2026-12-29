@@ -298,3 +298,74 @@ test("staggered interfaces distinguish slip from opening without driver speed la
     assert.equal(links[i * 16 + 11], Number(e.kind === "mortar")),
   );
 });
+test("AF nonvehicle strike is independent of the vehicle input and initially clear", () => {
+  const a = materialYard(1.5, false, true, true),
+    b = materialYard(1.5, false, true);
+  assert.deepEqual(a.parts.slice(0, -1), b.parts);
+  assert.equal(a.parts.at(-1).kind, "striker");
+  assert.equal(yardInput(a).state[(a.parts.length - 1) * 20 + 4], -16);
+  const t = a.parts[a.strikeTarget],
+    p = a.parts.at(-1);
+  assert.ok(p.p[0] - p.r > t.p[0] + t.r);
+  assert.equal(p.p[1], t.p[1]);
+  assert.equal(p.p[2], t.p[2]);
+  assert.match(
+    materialShader(a, false, "normal", true, true, true),
+    /pressureAt/,
+  );
+});
+test("AF stripe intervals never exclude closed bounds across seams or negative coordinates", () => {
+  const wrap = (x) => x & 15;
+  for (const x of [-8.5, -4.00001, -0.5, -0.00001, 0, 0.499999, 1, 10.25])
+    for (const r of [0.0575, 0.2, 0.25, 0.25001, 0.5])
+      for (const t of [0.1, 0.2, 0.5])
+        for (const d of [-1, -0.95, 0, 0.95, 1]) {
+          const p = x + (r + t) * d,
+            c = Math.floor(x * 2);
+          const slots = new Set();
+          for (
+            let i = Math.floor(2 * (p - t - 0.2501));
+            i <= Math.floor(2 * (p + t + 0.2501));
+            i++
+          )
+            slots.add(wrap(i));
+          assert.ok(
+            (r > 0.25 ? [-1, 0, 1] : [0]).some((a) => slots.has(wrap(c + a))),
+          );
+        }
+});
+test("AF physical witness rejects a wrong impulse, unrelated break and vehicle contamination", async () => {
+  const { verifyBrickStrike } = await import("../src/scenes.js");
+  const model = materialYard(1.5, false, true, true),
+    id = model.strikeTarget;
+  const poses = [{ xyz: model.parts.flatMap((p) => p.p) }],
+    summary = { anchors: 0 };
+  const first = {
+    hits: 0,
+    rubbleHits: 1,
+    strikerHits: 1,
+    shattered: [id],
+    shatterCount: 1,
+    strikerV: -8,
+    strikerImpulse: 40,
+    pressures: model.bricks.map((i) => (i === id ? 1920000 : 0)),
+  };
+  const verify = (extra) =>
+    verifyBrickStrike({
+      model,
+      summary,
+      poses,
+      rows: [{}, { ...first, ...extra }],
+    });
+  assert.equal(verify({}).receiver, 64);
+  for (const extra of [
+    { hits: 1 },
+    { strikerImpulse: 39 },
+    { shattered: [id - 1] },
+    { strikerV: -16 },
+    { rubbleHits: 0 },
+  ])
+    assert.throws(() => verify(extra));
+  await assert.rejects(captureMaterialYard({ striker: true }), /Striker/);
+  await assert.rejects(captureMaterialYard({ anyImpact: true }), /Striker/);
+});

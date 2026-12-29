@@ -158,3 +158,37 @@ query instead of 16 for this larger pool. The example uses 0.40 m units,
 a 6 kg parent and 0.75 kg children. These are stylized lightweight blocks,
 not full-density fired clay. The characteristic thresholds were selected to
 separate three demonstration loads. They are not inferred material constants.
+
+## AF · separate scheduling and material experiments
+
+Set `striped:true` to distribute nearby partners across successive lanes
+instead of putting 32 neighbours in the same serial walk. Each lane stores
+one bit for each partner index with that residue modulo the lane count.
+For each axis a partner of half extent t marks every half-metre interval
+from p − (t + 0.2501) to p + (t + 0.2501), inclusive. Queries of radius
+at most 0.25 m need the centre interval only. Up to the 0.5 m maximum
+radius the remaining distance to that interval is at most 0.25 m, so
+the two adjacent intervals suffice. Modulo 16 can add false positives.
+Intersection of the three axes cannot exclude an overlapping pair.
+Each pair has one owner and the same narrow phase. The mask is cleared
+and rebuilt at every microstep, including after fracture. This trades
+more mask writes and wider queries for fewer serial partner visits.
+There are still 96 dispatches per two-tick frame. Compare to masked AE,
+never against a different material law to establish a scheduling gain.
+
+`anyImpact:true` on a masonry run passes the actual normal impulse to each
+eligible brick on either side of a contact, including other bricks, floor
+tiles, crates, debris and capsule strikes. The struck material uses the
+same thresholds. The incident patch model uses disk area for round bodies
+and face area for boxes, capped at the block face. Incoming contact with a
+new object can legitimately change the trajectory. AE remains the default.
+
+With `striker:true` and the 1.5 m/s vehicle the separate untimed
+test starts an 8 kg loose cube at −16 m/s, 160 mm away from a top brick.
+Account for −128 N s and 1024 J in the initial state. The first saved frame
+must show a single direct strike, the target alone shattered, rubble contact
+and no car-to-wall contact yet. The direct pressure must agree with the
+independently accumulated impulse divided by the 0.04 m² patch and step.
+The striker's later net x momentum change also includes contact with rubble.
+The cube is a test load. This fixture does not model fragment spin or
+calibrated fracture mechanics.

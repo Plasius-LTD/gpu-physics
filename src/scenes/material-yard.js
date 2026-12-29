@@ -4,7 +4,12 @@ import { clippedPairs } from "./fragment-contact.js";
 import { requestSceneDevice } from "./crash-gpu.js";
 const frames = 120,
   stride = 20;
-export function materialYard(speed = 12, overload = false, masonry = false) {
+export function materialYard(
+  speed = 12,
+  overload = false,
+  masonry = false,
+  striker = false,
+) {
   if (![1.5, 6, 12].includes(speed))
     throw RangeError("Use approach speed 1.5, 6 or 12");
   const mesh = impactMesh(true, { split: true }),
@@ -169,6 +174,25 @@ export function materialYard(speed = 12, overload = false, masonry = false) {
     for (const i of bricks)
       for (let k = 0; k < 8; k++)
         cube(parts[i].p, 0.1, parts[i].m / 8, "rubble");
+    if (striker) {
+      const strikeTarget = bricks.find(
+        (i) => parts[i].p[2] === 0 && parts[i].p[1] > 2.5,
+      );
+      cube([0.46, parts[strikeTarget].p[1], 0], 0.1, 8, "striker");
+      return {
+        parts,
+        edges,
+        car,
+        deck,
+        wall,
+        props,
+        speed,
+        cabin,
+        bricks,
+        rubble,
+        strikeTarget,
+      };
+    }
     return {
       parts,
       edges,
@@ -196,6 +220,8 @@ export function materialShader(
   exhaustive = false,
   control = "normal",
   masks = false,
+  striped = false,
+  anyImpact = false,
 ) {
   // One owner per 32 possible partners. Masks only exclude pairs if
   // at least one axis cannot overlap even with a maximum 0.5 m partner.
@@ -203,6 +229,7 @@ export function materialShader(
   if (masks && (parts.length > 1024 || parts.some((p) => p.r > 0.5)))
     throw RangeError("Mask bounds");
   const lanes = bricks ? 32 : 16;
+  const witness = parts.at(-1).kind === "striker";
   return /* wgsl */ `
 const N=${parts.length}u;const E=${edges.length}u;const wall=${wall}u;const props=${props}u;const deck=${car}u;
 ${
@@ -256,7 +283,19 @@ fn neck(){
  let enabled=s[i].p.w>0.; sums[i].live=select(0u,1u,enabled);
  ${
    masks
-     ? `if(enabled){
+     ? striped
+       ? `if(enabled){
+ // Stripe nearby slots across lanes. Half-metre cells padded for a
+ // 0.25 m query. Larger bodies also query both adjoining intervals.
+ let p=2.*s[i].p.xyz;let reach=2.*(s[i].v.w+.2501);
+ let lo=vec3i(floor(p-reach));let hi=vec3i(floor(p+reach));
+ let lane=i%${lanes}u;let bit=1u<<(i/${lanes}u);
+ for(var axis=0u;axis<3u;axis++){
+ for(var coord=lo[axis];coord<=hi[axis];coord++){
+ atomicOr(&bins[(axis*16u+u32(coord&15))*${lanes}u+lane],bit);
+ }}
+ }`
+       : `if(enabled){
  let p=s[i].p.xyz;let reach=s[i].v.w+.5001;
  let lo=vec3i(floor(p-reach));let hi=vec3i(floor(p+reach));
  let base=(i>>5u)*24u;let bit=1u<<(i&31u);
@@ -352,6 +391,16 @@ fn shape(i:u32,a:vec3f,r:f32,b:vec3f,t:f32,square:bool)->vec4f{
  return vec4f(d/max(l,1e-8),t+r-l);
 }
 fn wallCell(i:u32)->bool{return i>=wall&&i<props;}
+${
+  anyImpact
+    ? `fn pressureAt(i:u32,mag:f32,r:f32,boxFace:bool){
+ if(!wallCell(i)||brickSlot(i)==0u){return;}
+ let area=min(.16,select(3.14159265,4.,boxFace)*r*r);
+ let impactPressure=mag/(dt*area);
+ atomicMax(&sums[i].hit,i32(min(1e8,impactPressure)));
+}`
+    : ""
+}
 fn contact(i:u32,j:u32){
  if(j<=i||sums[j].live==0u){return;}
  // A fully detached wheel is a separate contact body.
@@ -400,19 +449,41 @@ fn contact(i:u32,j:u32){
  ${
    bricks
      ? `if(wallCell(i)&&j>=props&&j<rubble){count(1u);}
- if(i<deck&&wallCell(j)&&brickSlot(j)!=0u){
+ ${
+   anyImpact
+     ? `if(vn< -8.){
+ pressureAt(j,mag,r,i>=deck);
+ pressureAt(i,mag,t,j>=deck);
+ ${witness ? "if(j==N-1u&&wallCell(i)){count(30u);atomicAdd(&logbook[31],u32(round(mag*scale)));}" : ""}
+ }`
+     : `if(i<deck&&wallCell(j)&&brickSlot(j)!=0u){
  // A bounded nominal contact patch scales with the incident proxy.
  let area=min(.16,3.14159265*r*r);
  let impactPressure=mag/(dt*area);
  if(vn< -8.){atomicMax(&sums[j].hit,i32(min(1e8,impactPressure)));}
  }
- if(j>=rubble){count(27u);if(i<deck){count(28u);}if(i>=props&&i<rubble){count(29u);}}`
+ `
+ }
+ if(j>=rubble${witness ? "&&j!=N-1u" : ""}){count(27u);if(i<deck){count(28u);}if(i>=props&&i<rubble){count(29u);}}`
      : "if(wallCell(i)&&j>=props){count(1u);}"
  }
  if(i<deck&&j>=deck&&j<wall){count(2u);}
  if(person(j)||person(i)){count(3u);peak(9u,q.w);}
  if(micro(i)||micro(j)){count(4u);}
  if(i>=deck&&j>=wall){peak(11u,q.w);}
+}
+${
+  striped
+    ? `fn stripe(c:i32,lane:u32,axis:u32,wide:bool)->u32{
+ let block=axis*16u;
+ var v=atomicLoad(&bins[(block+u32(c&15))*${lanes}u+lane]);
+ if(wide){
+ v |= atomicLoad(&bins[(block+u32((c-1)&15))*${lanes}u+lane]);
+ v |= atomicLoad(&bins[(block+u32((c+1)&15))*${lanes}u+lane]);
+ }
+ return v;
+}`
+    : ""
 }
 @compute @workgroup_size(64) fn exchange(@builtin(global_invocation_id) id:vec3u){
  ${masks ? `let i=id.x/${lanes}u;let lane=id.x%${lanes}u;` : "let i=id.x;"}if(i>=N||sums[i].live==0u){return;}
@@ -423,7 +494,18 @@ fn contact(i:u32,j:u32){
        ? `for(var j=i+1u+lane;j<N;j+=${lanes}u){contact(i,j);}`
        : `for(var j=i+1u;j<N;j++){contact(i,j);}`
      : masks
-       ? `
+       ? striped
+         ? `
+ let c=vec3i(floor(x*2.));let wide=r>.25;
+ var bits=stripe(c.x,lane,0u,wide)&stripe(c.y,lane,1u,wide)&stripe(c.z,lane,2u,wide);
+ let start=max(i+1u,select(0u,191u,i<191u));
+ let skip=(start+${lanes - 1}u-lane)/${lanes}u;
+ bits=select(bits&(0xffffffffu<<(skip&31u)),0u,skip>=32u);
+ while(bits!=0u){
+ let j=lane+${lanes}u*firstTrailingBit(bits);bits &= bits-1u;contact(i,j);
+ }
+ `
+         : `
  let c=vec3u(vec3i(floor(x))&vec3i(7));
  let base=lane*24u;
  var bits=atomicLoad(&bins[base+c.x]) & atomicLoad(&bins[base+8u+c.y]) & atomicLoad(&bins[base+16u+c.z]);
@@ -456,12 +538,13 @@ fn contact(i:u32,j:u32){
  let rel=mix(s[a].v.xyz,s[b].v.xyz,u)-s[i].v.xyz;
  let inv=1./s[i].p.w+(1.-u)*(1.-u)/s[a].p.w+u*u/s[b].p.w;
  let f=q.xyz*(.7*max(0.,.18*q.w/dt-dot(q.xyz,rel))/inv);
+ ${anyImpact ? "if(dot(q.xyz,rel)< -8.){pressureAt(i,length(f),link.z,false);}" : ""}
  if(any(f!=vec3f(0))){couple(a,i,f*(1.-u));couple(b,i,f*u);count(6u);peak(12u,q.w);}
  }
 }
 @compute @workgroup_size(128) fn advance(@builtin(global_invocation_id) id:vec3u){
  let i=id.x;
- if(i<${masks ? (parts.length > 512 ? 768 : 384) : 1024}u){atomicStore(&bins[i],0u);}
+ if(i<${striped ? lanes * 48 : masks ? (parts.length > 512 ? 768 : 384) : 1024}u){atomicStore(&bins[i],0u);}
  if(i>=N||sums[i].live==0u){return;}
  var a=s[i];let m=a.p.w;
  let j=vec3f(vec3i(atomicExchange(&sums[i].x,0),atomicExchange(&sums[i].y,0),atomicExchange(&sums[i].z,0)))/scale;
@@ -521,6 +604,7 @@ export function yardInput({
   wall,
   bricks,
   rubble,
+  strikeTarget,
 }) {
   const state = new Float32Array(parts.length * stride),
     links = new Float32Array(edges.length * 16);
@@ -529,7 +613,7 @@ export function yardInput({
       [
         ...p,
         kind === "child" || kind === "rubble" ? 0 : m,
-        i < car ? speed : 0,
+        i < car ? speed : strikeTarget && kind === "striker" ? -16 : 0,
         overload && i === wall - 1 ? -26 : 0,
         0,
         r,
@@ -575,6 +659,9 @@ export async function captureMaterialYard({
   masks = false,
   overload = false,
   masonry = false,
+  striped = false,
+  anyImpact = false,
+  striker = false,
 } = {}) {
   if (
     !(masonry && control === "noShatter") &&
@@ -583,7 +670,15 @@ export async function captureMaterialYard({
     throw RangeError("Unknown control");
   if (overload && speed !== 1.5)
     throw RangeError("Use gentle speed for the separate overload fixture");
-  const model = materialYard(speed, overload, masonry),
+  if (striped) masks = true;
+  if (
+    (anyImpact && !masonry) ||
+    (striker && (!anyImpact || speed !== 1.5 || benchmark))
+  )
+    throw RangeError(
+      "Striker needs mapped 1.5 m/s masonry with anyImpact enabled",
+    );
+  const model = materialYard(speed, overload, masonry, striker),
     { parts, edges } = model;
   const { device: d, details: adapter } = await requestSceneDevice(benchmark);
   const { state, links } = yardInput(model);
@@ -591,7 +686,14 @@ export async function captureMaterialYard({
     E = edges.length;
   try {
     const module = d.createShaderModule({
-      code: materialShader(model, exhaustive, control, masks),
+      code: materialShader(
+        model,
+        exhaustive,
+        control,
+        masks,
+        striped,
+        anyImpact,
+      ),
     });
     const errors = (await module.getCompilationInfo()).messages.filter(
       (x) => x.type === "error",
@@ -635,7 +737,18 @@ export async function captureMaterialYard({
       Math.ceil(Math.max(N, E) / 128),
       Math.ceil((N * (masks ? (model.bricks ? 32 : 16) : 1)) / 64),
       Math.ceil(
-        Math.max(masks ? (parts.length > 512 ? 768 : 384) : 1024, N) / 128,
+        Math.max(
+          striped
+            ? model.bricks
+              ? 1536
+              : 768
+            : masks
+              ? parts.length > 512
+                ? 768
+                : 384
+              : 1024,
+          N,
+        ) / 128,
       ),
     ];
     const bytes = state.byteLength + links.byteLength + 128;
@@ -722,7 +835,8 @@ export async function captureMaterialYard({
       if (!benchmark || frame === frames) digest = await snap(frame);
     }
     const summary = rows.at(-1);
-    if (overload) verifyDeckOverload({ model, summary, poses });
+    if (striker) verifyBrickStrike({ model, summary, rows, poses });
+    else if (overload) verifyDeckOverload({ model, summary, poses });
     else {
       if (masonry && control === "noShatter") verifyMasonry({ model, summary });
       qualifyYard(summary);
@@ -816,7 +930,19 @@ export function auditYardRows(model, rows) {
   }
 }
 export function inspectYard(
-  { parts, edges, speed, deck, wall, props, cabin, overload, bricks, rubble },
+  {
+    parts,
+    edges,
+    speed,
+    deck,
+    wall,
+    props,
+    cabin,
+    overload,
+    bricks,
+    rubble,
+    strikeTarget,
+  },
   frame,
   f,
   w,
@@ -923,7 +1049,7 @@ export function inspectYard(
   }
   const momentum =
     Math.hypot(
-      p[0] - initial * speed - ext[0],
+      p[0] - initial * speed - ext[0] + (strikeTarget ? 128 : 0),
       p[1] + (mass * 9.81 * frame) / 60 - ext[1] + (overload ? 110 * 26 : 0),
       p[2] - ext[2],
     ) /
@@ -953,13 +1079,22 @@ export function inspectYard(
       momentum,
       energy:
         (energy + elastic) /
-        (0.5 * (initial + 4.8) * speed * speed + (overload ? 55 * 26 * 26 : 0)),
+        (0.5 * (initial + 4.8) * speed * speed +
+          (overload ? 55 * 26 * 26 : 0) +
+          (strikeTarget ? 1024 : 0)),
       reaction: ext,
       flex,
       deflection,
       broken,
       yielded,
       anchors,
+      ...(strikeTarget
+        ? {
+            strikerHits: w[30],
+            strikerImpulse: w[31] / 65536,
+            strikerV: f[(parts.length - 1) * stride + 4],
+          }
+        : {}),
       ...(overload
         ? {
             tileReleased: detached.has(wall - 1),
@@ -1087,6 +1222,7 @@ export function verifyYardOpening({ model, poses, rows }) {
         if (
           broken.includes(i) ||
           (i >= model.rubble &&
+            parts[i].kind === "rubble" &&
             !broken.includes(model.bricks[Math.floor((i - model.rubble) / 8)]))
         )
           return;
@@ -1188,4 +1324,50 @@ export function verifyMasonry({ model, summary: r }) {
     )
       throw Error("Pressure mismatch");
   return true;
+}
+
+// The striker starts with a 160 mm gap, aligned with one high brick.
+// Its first impact precedes the gentle vehicle by more than ten frames.
+export function verifyBrickStrike({ model, summary, rows, poses }) {
+  const id = model.strikeTarget,
+    first = rows[1];
+  if (
+    !id ||
+    !first ||
+    first.hits ||
+    !first.strikerHits ||
+    !first.shattered.includes(id) ||
+    first.shatterCount !== 1 ||
+    !first.rubbleHits ||
+    summary.anchors
+  )
+    throw Error("Missing isolated nonvehicle fracture");
+  const receiver = 8 * (first.strikerV + 16);
+  const independentPressure =
+    (first.strikerImpulse * 1920) / (4 * model.parts.at(-1).r ** 2);
+  // One integer impulse quantum over the face gives 0.733 Pa. Allow
+  // for truncating the pressure to integer Pa and f32 arithmetic.
+  if (
+    first.strikerHits !== 1 ||
+    Math.abs(independentPressure - first.pressures[model.bricks.indexOf(id)]) >
+      3
+  )
+    throw Error("Striker pressure mismatch");
+  const p = poses[0].xyz,
+    t = model.parts.at(-1);
+  const gap = t.p[0] - t.r - p[3 * id] - model.parts[id].r;
+  if (!(
+    gap > 0 &&
+    gap < 16 / 60 &&
+    receiver > 0 &&
+    first.strikerImpulse > 0 &&
+    first.pressures[model.bricks.indexOf(id)] > 400000
+  ))
+    throw Error("Invalid striker transfer");
+  return {
+    id,
+    gap,
+    receiver,
+    pressure: first.pressures[model.bricks.indexOf(id)],
+  };
 }

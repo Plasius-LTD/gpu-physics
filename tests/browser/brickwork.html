@@ -11,11 +11,11 @@ input{flex:1;min-width:110px;accent-color:#ffc078}p{color:#b8c8d2;line-height:1.
 </style>
 <main><header><div><b>PLASIUS &nbsp; / &nbsp; MATERIAL YARD</b><h1>Brick<span>work</span></h1></div><p id="status" role="status">Choose an impact speed</p></header>
 <nav><select id="speed" aria-label="Impact speed"><option value="1.5">Gentle · 1.5 m/s</option><option value="6">Medium · 6 m/s</option><option selected value="12">Heavy · 12 m/s</option></select>
-<button id="run">Run on GPU</button><select aria-label="Camera" id="camera"><option>Three-quarter</option><option>Side cutaway</option><option>Behind wall</option><option>Overhead</option></select><label><input id="cut" type="checkbox" checked style="min-width:0"> Cabin cutaway</label></nav>
+<select id="law" aria-label="Brick impact source"><option value="ae">Vehicle reference</option><option value="any">All contacts</option><option value="striker">Loose block strike</option></select><button id="run">Run on GPU</button><select aria-label="Camera" id="camera"><option>Three-quarter</option><option>Side cutaway</option><option>Behind wall</option><option>Overhead</option></select><label><input id="cut" type="checkbox" checked style="min-width:0"> Cabin cutaway</label></nav>
 <canvas width="1440" height="764" aria-label="Car, passenger, masonry, steel posts, crates and individual deck tiles"></canvas>
 <nav><button id="play" disabled>Play</button><input type="range" min="0" max="120" value="0" id="time" aria-label="Recorded frame"><output id="clock">0.00 s</output><select id="rate" aria-label="Playback speed"><option value="1">1×</option><option selected value=".25">¼×</option><option value=".1">⅒×</option></select><button id="hit" disabled>First contact</button></nav>
 <section class="metrics"><div><small>MORTAR CRACKS / BRICKS SHATTERED</small><strong>—</strong></div><div><small>WALL TRAVEL</small><strong>—</strong></div><div><small>DECK DEFLECTION</small><strong>—</strong></div><div><small>RUBBLE → CAR HITS</small><strong>—</strong></div></section>
-<footer><p>Staggered clay units · Light clay at broken links · Orange rubble · Teal steel posts · Gold crates · Blue deck tiles</p><b>120 Hz &nbsp; / &nbsp; 16 SUBSTEPS</b></footer>
+<footer><p>Staggered clay units · Light clay at broken links · Orange rubble · Purple loose striker · Teal steel posts · Gold crates · Blue deck tiles</p><b>120 Hz &nbsp; / &nbsp; 16 SUBSTEPS</b></footer>
 <p>Two seconds of package readbacks at 60 poses/s. Cutaway hides the near shell for visibility. The lower strip magnifies vertical deck displacement along the wheel track. Tiles connect to an external foundation by finite springs. There is no invisible collision plane.</p>
 <p>Illustrative failure thresholds and axis-aligned material cells. Not calibrated crash safety data. This fixture does not emit sparks.</p></main>
 <script src="api.js"></script><script>
@@ -30,11 +30,11 @@ function draw(){
  const centre=Math.min(4,Math.max(-.8,at(195)[0]*.64+.5)),scale=cam===3?83:105;
  function project([x,y,z]){x-=centre;let l=x*sn+z*cs;return [720+scale*(x*cs-z*sn),432+scale*(l*sb-y*cb),cb*l+sb*y]}
  function path(v,color,stroke='#07111c99'){c.beginPath();for(let [x,y] of v)c.lineTo(x,y);c.closePath();c.fillStyle=color;c.fill();c.strokeStyle=stroke;c.lineWidth=1.1;c.stroke()}
- const palette={rubble:"#fb7446",deck:'#466985',post:'#53cebb',brick:'#ea9169',crate:'#efc24e',panel:'#ffe1aa',child:'#fffbcb',wheel:'#111721',crush:'#3c9bc5',seat:'#183643',seatback:'#183643',passenger:'#f9edd7'};
+ const palette={striker:'#e67be4',rubble:"#fb7446",deck:'#466985',post:'#53cebb',brick:'#ea9169',crate:'#efc24e',panel:'#ffe1aa',child:'#fffbcb',wheel:'#111721',crush:'#3c9bc5',seat:'#183643',seatback:'#183643',passenger:'#f9edd7'};
  const damaged=new Set(pose.failed.flatMap(j=>[rec.model.edges[j].a,rec.model.edges[j].b]));
  const bodies=parts.map((part,i)=>({part,i,p:at(i),q:project(at(i))})).sort((a,b)=>a.q[2]-b.q[2]);
  for(const {part,i,p,q:[x,y]} of bodies){
- if(row.shattered.includes(i)||(i>=rec.model.rubble&&!row.shattered.includes(rec.model.bricks[Math.floor((i-rec.model.rubble)/8)])))continue;
+ if(row.shattered.includes(i)||(part.kind==="rubble"&&!row.shattered.includes(rec.model.bricks[Math.floor((i-rec.model.rubble)/8)])))continue;
  if(i===cabin.parent&&pose.split||part.kind==='child'&&!pose.split)continue;
  const kind=part.kind,r=part.r*scale,col=damaged.has(i)&&kind==='brick'?'#ffbb84':palette[kind]||'#428cbe';
  if(($('cut').checked||cam===1)&&i<191&&((kind==='side'&&part.p[2]>0)||kind==='roof'))continue;
@@ -53,9 +53,10 @@ function draw(){
 }
 function pause(){playing=false;$('play').textContent='Play'}
 function play(){if(playing)return pause();if(+$('time').value>=120)$('time').value=0;playing=true;$('play').textContent='Pause';const start=performance.now(),from=+$('time').value,rate=+$('rate').value,id=++epoch;function animate(t){if(!playing||id!==epoch)return;$('time').value=Math.min(120,from+Math.floor((t-start)*.06*rate));draw();if(+$('time').value>=120)pause();else requestAnimationFrame(animate)}requestAnimationFrame(animate)}
-function show(r){rec=r;$('speed').value=r.model.speed;$('time').value=0;$('play').disabled=$('hit').disabled=false;$('status').textContent=(r.adapter.isFallbackAdapter?'Software adapter':r.adapter.vendor||'WebGPU')+' · 121 poses';draw()}
-$('run').onclick=async()=>{pause();$('run').disabled=true;$('status').textContent='Solving 3,840 steps…';try{show(await api.captureMaterialYard({masonry:true,speed:+$('speed').value}));play()}catch(e){$('status').textContent=e.message}finally{$('run').disabled=false}};
+function show(r){rec=r;if(r.model.strikeTarget)$('law').value='striker';$('speed').value=r.model.speed;$('time').value=0;$('play').disabled=$('hit').disabled=false;$('status').textContent=(r.adapter.isFallbackAdapter?'Software adapter':r.adapter.vendor||'WebGPU')+' · 121 poses';draw()}
+$('run').onclick=async()=>{pause();$('run').disabled=true;$('status').textContent='Solving 3,840 steps…';try{show(await api.captureMaterialYard({masonry:true,striped:$('law').value!=='ae',anyImpact:$('law').value!=='ae',striker:$('law').value==='striker',speed:+$('speed').value}));play()}catch(e){$('status').textContent=e.message}finally{$('run').disabled=false}};
 $('speed').onchange=()=>{pause();$('status').textContent='Run to capture this speed'};
 $('play').onclick=play;$('time').oninput=()=>{pause();draw()};$('camera').onchange=$('cut').onchange=draw;$('rate').onchange=pause;$('hit').onclick=()=>{pause();$('time').value=rec.rows.findIndex(r=>r.hits);draw()};
+$('law').onchange=()=>{pause();const s=$('law').value==='striker';$('speed').disabled=s;if(s)$('speed').value=1.5;$('status').textContent='Run to capture this load'};
 draw();
 </script></html>
