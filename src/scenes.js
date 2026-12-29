@@ -201,3 +201,4 @@ export { benchmarkC5Impact, benchmarkC5Cabin, captureC5Cabin, profileC5Grid, dia
 export { openImpactSparks, benchmarkImpactSparks, verifyImpactSparks } from "./scenes/sparks.js";
 export { yardYawProbe, verifyWallLedger, assessApproach, assessSupport, verifySupport, verifyBrickStrike, verifyMasonry, verifyDeckOverload, captureMaterialYard, compareMaterialYard, verifyYardRamp, verifyYardOpening } from "./scenes/material-yard.js";
 export {verifyYardTruss} from "./scenes/truss-audit.js";
+export {assessCrush,verifyCrush} from "./scenes/crush-audit.js";

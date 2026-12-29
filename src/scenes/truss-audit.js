@@ -81,8 +81,9 @@ function balance(pos, forces) {
 
 // Isolate the production evaluate kernel. No contacts, gravity, advancement
 // or neck angle motor in this structural-only experiment.
-export async function verifyYardTruss() {
-  const m = materialYard(12, false, true, false, "truss");
+export async function verifyYardTruss(support = "truss") {
+  if (!["truss", "fold"].includes(support)) throw Error("Expected axial truss");
+  const m = materialYard(12, false, true, false, support);
   const { device: d, details: adapter } = await requestSceneDevice(false);
   const B = globalThis.GPUBufferUsage;
   try {

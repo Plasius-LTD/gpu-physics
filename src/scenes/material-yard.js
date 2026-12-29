@@ -1,3 +1,4 @@
+import { sampleCrush } from "./crush-audit.js";
 // Numerical fixture, SI units. One world and one frozen pose per microstep.
 import { impactMesh } from "./impact.js";
 import { clippedPairs } from "./fragment-contact.js";
@@ -11,7 +12,7 @@ export function materialYard(
   striker = false,
   support = "original",
 ) {
-  if (!["original", "seated", "braced", "truss"].includes(support))
+  if (!["original", "seated", "braced", "truss", "fold"].includes(support))
     throw RangeError("Unknown support model");
   if (![1.5, 6, 12].includes(speed))
     throw RangeError("Use approach speed 1.5, 6 or 12");
@@ -67,7 +68,7 @@ export function materialYard(
         );
       }
   });
-  if (support === "braced" || support === "truss")
+  if (support === "braced" || support === "truss" || support === "fold")
     for (const e of edges) {
       // Finite shear in the material axes, consistent with this yard's
       // axis-aligned cells. Limbs remain articulated. Keep the crush rails
@@ -106,9 +107,9 @@ export function materialYard(
     }
   // 35 mm of compliant seat padding. The closest thigh capsule at
   // rest retains 4.26 mm of clearance above the enlarged contact surface.
-  if (support === "braced" || support === "truss")
+  if (support === "braced" || support === "truss" || support === "fold")
     for (const i of [99, 100]) parts[i].r += 0.035;
-  if (support === "truss") {
+  if (support === "truss" || support === "fold") {
     // Every brace connects two moving nodes. Strain and damping both
     // act along the current line of centres. Keep all four axle links.
     const connected = new Set();
@@ -235,6 +236,21 @@ export function materialYard(
         42,
       );
   }
+  // Route every longitudinal load path crossing the front bays through
+  // the same crushing law, including diagonal braces and hood stays.
+  if (support === "fold")
+    for (const e of edges) {
+      if (
+        e.a >= 191 ||
+        e.b >= 191 ||
+        Math.abs(e.d[0]) <= 0.2 ||
+        ![e.a, e.b].some((i) => parts[i].kind === "crush")
+      )
+        continue;
+      e.fold = true;
+      e.yieldAt =
+        e.kind === "crush" ? 0.035 : e.kind === "stay" ? 0.014 : 0.009;
+    }
   const car = parts.length;
   function cube(p, r, m, kind) {
     return parts.push({ p, r, m, kind, box: true }) - 1;
@@ -509,6 +525,28 @@ fn neck(){
  let L=max(1e-6,length(d));let n=d/L;let rest=e.axis.w;
  let shear=e.law.y;
  let disp=d-e.axis.xyz;
+ ${
+   edges.some((e) => e.fold)
+     ? `if(e.law.w==2.){
+ // Compressive return mapping. Densification when 60% of the axial
+ // bay has folded. Diagonal ties retain their transverse dimension.
+ let strokeLimit=rest-length(e.axis.xyz*vec3f(.4,1,1));
+ let prior= -e.log.x;
+ let hard=.025;
+ let onset=e.law.x*rest;
+ let change=select(0.,clamp((rest-L-onset)/(1.+hard)-prior,0.,max(0.,strokeLimit-prior)),${control !== "elastic"});
+ let shortening=prior+change;
+ let extension=L-rest+shortening;
+ e.log.y=max(e.log.y,abs(L-rest)/rest);
+ e.log.z+=e.ends.z*change*(onset+hard*(prior+.5*change));
+ e.log.x= -shortening;
+ e.log.w=.5*e.ends.z*extension*extension;
+ if(extension>rest*e.ends.w&&${control !== "unbreakable"}){e.log.x=-1.;e.log.w=0.;}
+ else{couple(a,b,n*((e.ends.z*extension+e.law.z*dot(n,v))*dt));}
+ bonds[i].log=e.log;return;
+ }`
+     : ""
+ }
  ${
    bricks
      ? `if(e.law.w==1.){
@@ -836,22 +874,23 @@ export function yardInput({
       stride * i,
     ),
   );
-  edges.forEach(({ a, b, k, d, limit, yieldAt, shear, damping, kind }, i) =>
-    links.set(
-      [
-        a,
-        b,
-        k,
-        limit,
-        ...d,
-        Math.hypot(...d),
-        yieldAt,
-        shear,
-        damping,
-        bricks && kind === "mortar" ? 1 : 0,
-      ],
-      16 * i,
-    ),
+  edges.forEach(
+    ({ a, b, k, d, limit, yieldAt, shear, damping, kind, fold }, i) =>
+      links.set(
+        [
+          a,
+          b,
+          k,
+          limit,
+          ...d,
+          Math.hypot(...d),
+          yieldAt,
+          shear,
+          damping,
+          fold ? 2 : bricks && kind === "mortar" ? 1 : 0,
+        ],
+        16 * i,
+      ),
   );
   return { state, links };
 }
@@ -869,9 +908,11 @@ export async function captureMaterialYard({
   striker = false,
   support = "original",
   trial = "impact",
+  measureCrush = false,
   ledger = false,
 } = {}) {
   if (
+    !(support === "fold" && control === "elastic") &&
     !(masonry && control === "noShatter") &&
     !["normal", "ghost", "unbreakable"].includes(control)
   )
@@ -1026,9 +1067,11 @@ export async function captureMaterialYard({
           hist = Array.from(words.slice(45), (q) => q / 1024);
       }
       const record = inspectYard(model, frame, floats, words);
+      if (support === "fold" || measureCrush)
+        record.row.crush = sampleCrush(model, floats);
       if (
         probe ||
-        ((support === "braced" || support === "truss") &&
+        ((support === "braced" || support === "truss" || support === "fold") &&
           !record.row.hits &&
           !striker &&
           !overload)

@@ -572,3 +572,18 @@ For the experimental vehicle, choose **Experimental axial truss** in the
 Run `await verifyYardTruss()` from `@plasius/gpu-physics/scenes` for the
 isolated WebGPU spring checks. The default vehicle and AG braced reference
 remain available. This experiment does not provide rotating brick colliders.
+
+Choose **Progressive crush** in the [material yard](docs/design/material-yard.md)
+to compare the same body with sacrificial rail, diagonal and hood links.
+The package reports instantaneous nose length, permanent rail shortening
+and plastic work separately. This is a numerical experiment with illustrative
+materials. It does not predict vehicle safety.
+
+```js
+import { captureMaterialYard, assessCrush } from "@plasius/gpu-physics/scenes";
+const run = await captureMaterialYard({
+  speed: 12, masonry: true, anyImpact: true, striped: true,
+  support: "fold", ledger: true
+});
+console.log(assessCrush(run));
+```

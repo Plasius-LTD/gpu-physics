@@ -322,3 +322,56 @@ opposite 210 N forces rotating with the member and total power −210 W.
 Each pair repeats with only its damping coefficient zeroed. The positive
 check must reject this disabled control. Force and power checks allow
 0.05 N and 0.05 W for f32 and integer impulse rounding.
+
+## AJ • Progressive front structure
+
+The original axial vehicle can spring back even after a high-energy hit.
+Its longitudinal crush members sit in parallel with much stiffer elastic
+diagonals and hood stays. The `yielded` counter tracks steel wall supports
+and says nothing about rail damage. Select **Progressive crush**, **All
+contacts**, an impact speed and **Run on GPU**. Use the side cutaway for the
+five floor rails and the replay timeline for unloading. Retain `support:
+"truss"` with `measureCrush: true` for paired readings.
+
+The moving assembly weighs 735.6 kg including a light numerical occupant.
+For scale, [Euro NCAP's 2000 Fiat Seicento 1.1 report](https://cdn.euroncap.com/media/9780/euroncap_fiat_seicento_2000_1star_striketrought.pdf)
+lists 754 kg kerb mass. That is a size comparison only. This simulation
+has different geometry, payload, restraints, barrier and speed. None of its
+stiffness or damage thresholds are fitted to that vehicle. At 12 m/s
+(43.2 km/h), translational kinetic energy is 52.96 kJ. Wheel rotation brings
+this to 53.31 kJ, corresponding to 178 kN mean resistance if *all* energy
+went into 300 mm of crush. A yielding wall takes part of that energy.
+
+In `fold`, 345 axial members crossing the three sacrificial bays retain their
+initial stiffness. Yield starts at 3.5% link compression for crush members,
+0.9% for diagonal braces and 1.4% for long hood stays. These are effective
+buckling strains of members, not steel coupon strains. At length L and
+initial length R, the irreversible shortening p is the greatest attained
+(R − L − onset)/1.025, bounded below by zero and above by the stroke that
+reduces the original longitudinal projection to 40% while retaining transverse
+span. Beyond this the response stiffens. The axial elastic force uses L − R + p.
+Tension can tear a shortened link at its original tensile limit. Opposite
+endpoint forces use the current axis, including radial damping. An elastic
+control disables the plastic increment. Existing passenger links, stronger
+cage, clips, suspension, finite posts, masonry, deck and contact paths remain.
+The absolute 3D pose can rotate. Brick collision proxies remain axis aligned.
+
+`assessCrush` requires 121 mapped states. Lengths are metres, speeds m/s,
+deceleration m/s² and work joules. The local axis follows chassis points
+12 and 32. The mean of the five front-to-firewall projections starts at
+1.20 m. End shortening may include remaining elastic motion. Permanent rail
+set sums actual rest-length losses over three bays averaged across five
+rails, or null if a rail tore. Cage intrusion is the decrease in projected
+front-to-rear cabin span. Peak deceleration uses 60 Hz finite differences
+of the mass-weighted vehicle velocity including detached car material.
+First stop is travel from the last pre-contact sample to the first nonpositive
+forward speed, null if unobserved. It is not a sustained stopping distance.
+
+Plastic work integrates k(onset + 0.025p) dp for the folding members only.
+The original truss does not record this work and returns null. Wall and rubble
+energies are sampled kinetic peaks. Net mechanical loss includes damping,
+fracture, contact and numerical error, and accounts for gravitational and
+stored spring energy. Peaks occur at different times and cannot be added
+to infer dissipation. Use `verifyWallLedger` for signed impulses. The old
+normal counter sums contact magnitudes. The original ramp is reported separately.
+Do not infer injury or calibrated structural resistance from these diagnostics.

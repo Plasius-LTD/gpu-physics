@@ -581,6 +581,7 @@ export function benchmarkImpactSparks(record:C5WorldRecording,options?:{capacity
 
 export type YardSpeed = 1.5 | 6 | 12;
 export interface MaterialYardRow {
+ crush?:CrushSample;
  strikerHits?:number;strikerV?:number;strikerImpulse?:number;jointCracks?:number;worstDemand?:number;shattered?:number[];shatterCount?:number;rubbleHits?:number;rubbleCar?:number;rubbleCrate?:number;pressures?:number[];tileY?:number;tileReleased?:boolean;tileHits?:number;witnessVy?:number; frame:number; speed:YardSpeed|0|0.6; stability?:SupportSample; mass:number; momentum:number; energy:number;
  reaction: number[]; flex:number; deflection:number; broken:number; yielded:number;
  free:number; anchors:number; counts:Record<string,number>; hits:number; debris:number;
@@ -603,8 +604,8 @@ export interface MaterialYardResult {
 }
 /** A bounded finite-structure capture or separately timed resident run. */
 export function captureMaterialYard(options?:{
- ledger?:boolean;support?:YardSupport;trial?:YardTrial;speed?:YardSpeed;striped?:boolean;anyImpact?:boolean;striker?:boolean;masks?:boolean;masonry?:boolean;overload?:boolean;exhaustive?:boolean;benchmark?:boolean;
- control?:"normal"|"ghost"|"unbreakable"|"noShatter";
+ measureCrush?:boolean;ledger?:boolean;support?:YardSupport;trial?:YardTrial;speed?:YardSpeed;striped?:boolean;anyImpact?:boolean;striker?:boolean;masks?:boolean;masonry?:boolean;overload?:boolean;exhaustive?:boolean;benchmark?:boolean;
+ control?:"normal"|"ghost"|"unbreakable"|"noShatter"|"elastic";
 }):Promise<MaterialYardResult>;
 interface YardDistribution {median:number;p95:number;max:number}
 export function compareMaterialYard(a:MaterialYardResult,b:MaterialYardResult):true;
@@ -614,7 +615,7 @@ export function verifyDeckOverload(capture:MaterialYardResult):{tile:number;impu
 export function verifyMasonry(capture:MaterialYardResult):true;
 export function verifyBrickStrike(capture:MaterialYardResult):{id:number;gap:number;receiver:number;pressure:number};
 
-export type YardSupport = "original"|"seated"|"braced"|"truss";
+export type YardSupport = "original"|"seated"|"braced"|"truss"|"fold";
 export type YardTrial = "impact"|"pulse"|"roll"|"rest";
 export type SupportSample = Record<"postX"|"panel"|"chassis"|"passenger"|"mortar"|"wheel"|"deck"|"rig"|"clip"|"frame"|"damage"|"plastic"|"verticalSpeed"|"post"|"crate"|"kinetic"|"slip"|"mechanical",number>;
 export interface SupportAudit {
@@ -627,4 +628,8 @@ export function assessApproach(capture:MaterialYardResult):{firstHit:number;peak
 export interface WallBalance {frame:number;original:Vec3;rubble:Vec3;gravity:number;vehicle:Vec3;vehicleRubble:Vec3;deck:Vec3;crates:Vec3}
 export function verifyWallLedger(capture:MaterialYardResult):{first:{step:number;normal:number};peakResidual:number;peakX:number;cumulative:number;final:WallBalance};
 export function yardYawProbe(degrees?:number):{degrees:number;energy:number;peakForce:number;peakLengthError:number;broken:number};
-export function verifyYardTruss():Promise<{adapter:AdapterDetails;radial:Array<{direction:Vec3;speed:number;damping:number;a:Vec3;b:Vec3;power:number;off:Vec3[];rejected:boolean}>;samples:Array<{axis:Vec3;degrees:number;load:number;energy:number;strain:number;error:number;net:number;torque:number;peak:number}>}>;
+export function verifyYardTruss(support?:"truss"|"fold"):Promise<{adapter:AdapterDetails;radial:Array<{direction:Vec3;speed:number;damping:number;a:Vec3;b:Vec3;power:number;off:Vec3[];rejected:boolean}>;samples:Array<{axis:Vec3;degrees:number;load:number;energy:number;strain:number;error:number;net:number;torque:number;peak:number}>}>;
+export type CrushSample = Record<"nose"|"intrusion"|"vehicleJ"|"wallJ"|"rubbleJ"|"mass"|"x"|"v"|"plasticJ"|"yields"|"tears",number>&{railSet:number|null};
+export type CrushAudit = Record<"mass"|"incidentJ"|"nose"|"peakCrush"|"endCrush"|"peakIntrusion"|"peakWallAndRubbleJ"|"peakRubbleJ"|"endVehicleJ"|"netMechanicalLossJ"|"peakDecel"|"exitSpeed"|"travelFromHit"|"yields"|"tears"|"normalImpulse",number>&{firstStop:number|null;plasticJ:number|null;permanentRailSet:number|null};
+export function assessCrush(capture:MaterialYardResult):CrushAudit;
+export function verifyCrush(ramp:MaterialYardResult[],baseline:MaterialYardResult):true;

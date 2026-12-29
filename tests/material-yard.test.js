@@ -586,3 +586,99 @@ test("AI axial damping distinguishes loss, reversed work and nonreciprocal force
       assert.throws(() => checkRadial(n, v, 210, x, y), /Radial/);
   }
 });
+test("AJ folding zone spans longitudinal paths without changing the safety cell", () => {
+  const ref = materialYard(12, false, true, false, "truss"),
+    m = materialYard(12, false, true, false, "fold");
+  assert.deepEqual(m.parts, ref.parts);
+  assert.ok(m.edges.filter((e) => e.fold).length > 250);
+  for (const [i, e] of m.edges.entries())
+    if (e.fold) {
+      assert.ok(e.yieldAt > 0 && e.shear === 0 && Math.abs(e.d[0]) > 0.2);
+      assert.ok([e.a, e.b].some((j) => m.parts[j].kind === "crush"));
+    } else assert.deepEqual(e, ref.edges[i]);
+  assert.match(materialShader(m), /strokeLimit/);
+  assert.doesNotMatch(materialShader(ref), /strokeLimit/);
+});
+import { sampleCrush, assessCrush } from "../src/scenes/crush-audit.js";
+import { yardInput as crushInput } from "../src/scenes/material-yard.js";
+test("AJ five rails separate irreversible set, geometric sweep and dissipated work", () => {
+  const model = materialYard(12, false, true, false, "fold"),
+    { state, links } = crushInput(model);
+  model.support = "fold";
+  const f = new Float32Array(state.length + links.length);
+  f.set(state);
+  f.set(links, state.length);
+  const start = sampleCrush(model, f);
+  assert.ok(Math.abs(start.mass - 735.6) < 0.001);
+  assert.ok(Math.abs(start.vehicleJ - 53308.8) < 0.01);
+  assert.ok(Math.abs(start.nose - 1.2) < 1e-5);
+  const link = model.edges.findIndex((e) => e.a === 30 && e.b === 35);
+  assert.ok(model.edges[link].fold);
+  f[state.length + 16 * link + 12] = -0.1;
+  f[state.length + 16 * link + 14] = 100;
+  for (let i = 45; i < 50; i++) f[20 * i] -= 0.25;
+  const end = sampleCrush(model, f);
+  assert.ok(Math.abs(end.railSet - 0.02) < 1e-6);
+  const rows = Array.from({ length: 121 }, (_, frame) => ({
+    frame,
+    hits: frame,
+    energy: frame ? 0.5 : 1,
+    normalImpulse: frame * 10,
+    crush: frame ? end : start,
+  }));
+  const a = assessCrush({ model, rows });
+  assert.ok(Math.abs(a.endCrush - 0.25) < 1e-6);
+  assert.equal(a.plasticJ, 100);
+  assert.equal(a.firstStop, null);
+  assert.throws(() => assessCrush({ model, rows: [] }), /mapped/);
+  assert.throws(
+    () => assessCrush({ model, rows: rows.map((r) => ({ ...r, hits: 0 })) }),
+    /Missing/,
+  );
+  f[state.length + 16 * link + 12] = -1;
+  assert.equal(sampleCrush(model, f).railSet, null);
+});
+import { verifyCrush } from "../src/scenes/crush-audit.js";
+test("AJ reject spring-back, premature work and no plastic work despite a collision", () => {
+  function impact(speed, loss, plasticJ, support = "fold") {
+    const crush = {
+      mass: 735.6,
+      nose: 1.2,
+      intrusion: 0,
+      vehicleJ: 370.2 * speed * speed,
+      wallJ: 0,
+      rubbleJ: 0,
+      x: 0,
+      v: speed,
+      plasticJ: 0,
+      yields: 0,
+      tears: 0,
+      railSet: 0,
+    };
+    const rows = Array.from({ length: 121 }, (_, frame) => ({
+      frame,
+      speed,
+      hits: frame,
+      energy: frame ? 0.6 : 1,
+      normalImpulse: frame * 10,
+      crush: frame
+        ? { ...crush, nose: 1.2 - loss, railSet: loss, plasticJ }
+        : crush,
+    }));
+    return { model: { support }, rows, summary: rows.at(-1) };
+  }
+  const a = impact(1.5, 0.003, 0),
+    b = impact(6, 0.06, 600),
+    c = impact(12, 0.19, 5000),
+    ref = impact(12, 0.01, 0, "truss");
+  assert.equal(verifyCrush([a, b, c], ref), true);
+  for (const d of [impact(12, 0.01, 5000), impact(12, 0.19, 0)])
+    assert.throws(() => verifyCrush([a, b, d], ref), /progressive/);
+  assert.throws(
+    () => verifyCrush([impact(1.5, 0.01, 10), b, c], ref),
+    /Gentle/,
+  );
+  c.rows[0].crush.plasticJ = 5;
+  assert.throws(() => verifyCrush([a, b, c], ref), /history/);
+  assert.throws(() => verifyCrush([b, a, c], ref), /ramp/);
+});
