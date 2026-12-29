@@ -614,7 +614,7 @@ export function verifyDeckOverload(capture:MaterialYardResult):{tile:number;impu
 export function verifyMasonry(capture:MaterialYardResult):true;
 export function verifyBrickStrike(capture:MaterialYardResult):{id:number;gap:number;receiver:number;pressure:number};
 
-export type YardSupport = "original"|"seated"|"braced";
+export type YardSupport = "original"|"seated"|"braced"|"truss";
 export type YardTrial = "impact"|"pulse"|"roll"|"rest";
 export type SupportSample = Record<"postX"|"panel"|"chassis"|"passenger"|"mortar"|"wheel"|"deck"|"rig"|"clip"|"frame"|"damage"|"plastic"|"verticalSpeed"|"post"|"crate"|"kinetic"|"slip"|"mechanical",number>;
 export interface SupportAudit {
@@ -627,3 +627,4 @@ export function assessApproach(capture:MaterialYardResult):{firstHit:number;peak
 export interface WallBalance {frame:number;original:Vec3;rubble:Vec3;gravity:number;vehicle:Vec3;vehicleRubble:Vec3;deck:Vec3;crates:Vec3}
 export function verifyWallLedger(capture:MaterialYardResult):{first:{step:number;normal:number};peakResidual:number;peakX:number;cumulative:number;final:WallBalance};
 export function yardYawProbe(degrees?:number):{degrees:number;energy:number;peakForce:number;peakLengthError:number;broken:number};
+export function verifyYardTruss():Promise<{adapter:AdapterDetails;samples:Array<{axis:Vec3;degrees:number;load:number;energy:number;strain:number;error:number;net:number;torque:number;peak:number}>}>;

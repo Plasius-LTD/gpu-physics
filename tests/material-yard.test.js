@@ -534,3 +534,37 @@ test("AH rigid yaw preserves lengths but exposes axis-dependent bracing", async 
     /mapped masonry/,
   );
 });
+test("AI vehicle uses central links with no global spring axes", () => {
+  const m = materialYard(1.5, false, true, false, "truss");
+  assert.ok(m.edges.filter((e) => e.a < m.deck).every((e) => e.shear === 0));
+});
+test("AI rotating and loaded truss retains energy and balances internal forces", async () => {
+  const { trussCase } = await import("../src/scenes/truss-audit.js");
+  const m = materialYard(12, false, true, false, "truss");
+  for (const i of m.cabin.wheels) {
+    const arms = m.edges.filter((e) => e.a === i || e.b === i);
+    assert.equal(arms.length, 4);
+    assert.equal(arms.filter((e) => m.parts[e.b].p[1] > 1).length, 2);
+  }
+  for (const axis of [
+    [1, 0, 0],
+    [0, 1, 0],
+    [0, 0, 1],
+    [1, 2, -3],
+  ])
+    for (const angle of [0, 5, 45, 90, 175, 180]) {
+      const r = trussCase(m, axis, angle);
+      assert.ok(r.energy < 1e-20 && r.peakStrain < 1e-12 && r.peak < 1e-7);
+      const loaded = trussCase(m, axis, angle, 0.002);
+      assert.ok(loaded.energy > 1 && loaded.peak > 1000);
+      assert.ok(loaded.net < 1e-8 && loaded.torque < 1e-8);
+      assert.ok(
+        Math.abs(loaded.energy - trussCase(m, axis, 0, 0.002).energy) < 1e-9,
+      );
+    }
+  assert.throws(
+    () =>
+      trussCase(materialYard(12, false, true, false, "braced"), [0, 1, 0], 5),
+    /Noncentral/,
+  );
+});

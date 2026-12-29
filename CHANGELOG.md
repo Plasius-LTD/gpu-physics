@@ -7,6 +7,7 @@
 - Added baseline tests and migration documentation.
 
 ## [Unreleased]
+- Add experimental axial vehicle bracing and isolated WebGPU rigid spin and loaded force checks (#48).
 - Audit momentum across brick subdivision and expose the fixed-axis yaw limitation of the material yard (#48).
 - Add optional elastic bracing, rolling and gravity trials, and pre-impact and recovery measurements for the material yard (#48).
 - Compare striped contact masks against the original masks. Support pressure from either contact partner and a separate nonvehicle impact witness (#48).

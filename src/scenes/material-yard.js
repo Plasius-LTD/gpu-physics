@@ -11,7 +11,7 @@ export function materialYard(
   striker = false,
   support = "original",
 ) {
-  if (!["original", "seated", "braced"].includes(support))
+  if (!["original", "seated", "braced", "truss"].includes(support))
     throw RangeError("Unknown support model");
   if (![1.5, 6, 12].includes(speed))
     throw RangeError("Use approach speed 1.5, 6 or 12");
@@ -67,7 +67,7 @@ export function materialYard(
         );
       }
   });
-  if (support === "braced")
+  if (support === "braced" || support === "truss")
     for (const e of edges) {
       // Finite shear in the material axes, consistent with this yard's
       // axis-aligned cells. Limbs remain articulated. Keep the crush rails
@@ -106,7 +106,135 @@ export function materialYard(
     }
   // 35 mm of compliant seat padding. The closest thigh capsule at
   // rest retains 4.26 mm of clearance above the enlarged contact surface.
-  if (support === "braced") for (const i of [99, 100]) parts[i].r += 0.035;
+  if (support === "braced" || support === "truss")
+    for (const i of [99, 100]) parts[i].r += 0.035;
+  if (support === "truss") {
+    // Every brace connects two moving nodes. Strain and damping both
+    // act along the current line of centres. Keep all four axle links.
+    const connected = new Set();
+    // Triangulate each wheel to two raised side rails and two floor nodes.
+    // Four planar arms can invert as the floor settles past the hub.
+    for (const e of edges)
+      if ((e.a === 191 && e.b === 6) || (e.a === 192 && e.b === 8)) {
+        e.b = 7;
+        e.d = parts[7].p.map((v, i) => v - parts[e.a].p[i]);
+        e.k = 720000;
+        e.damping = 760;
+      }
+    const towers = new Map([
+      [0, 50],
+      [10, 54],
+      [4, 51],
+      [14, 55],
+      [35, 128],
+      [40, 64],
+      [39, 129],
+      [44, 65],
+    ]);
+    for (const e of edges)
+      if (
+        e.a >= 191 &&
+        e.a <= 194 &&
+        (towers.has(e.b) || e.b === 36 || e.b === 38)
+      ) {
+        e.b = towers.get(e.b) ?? (e.b === 36 ? 31 : 33);
+        e.d = parts[e.b].p.map((v, i) => v - parts[e.a].p[i]);
+        e.k = 960000;
+        e.damping = 1050;
+      }
+    const key = (a, b) => Math.min(a, b) * 256 + Math.max(a, b);
+    for (const e of edges) {
+      connected.add(key(e.a, e.b));
+      e.shear = 0;
+    }
+    function struts(i, targets, count, kind, k, limit, damping) {
+      const choices = targets
+        .filter((j) => i !== j && !connected.has(key(i, j)))
+        .map((j) => {
+          const d = parts[j].p.map((x, h) => x - parts[i].p[h]);
+          const l = Math.hypot(...d);
+          return { j, l, v: d.map((x) => x / l) };
+        });
+      // Prefer independent directions over several parallel spokes.
+      const used = [];
+      for (let m = 0; m < count && choices.length; m++) {
+        const score = ({ l, v }) =>
+          l *
+          (1 +
+            2 *
+              Math.max(
+                0,
+                ...used.map(
+                  (u) => Math.abs(u.reduce((s, x, h) => s + x * v[h], 0)) ** 4,
+                ),
+              ));
+        choices.sort((a, b) => score(a) - score(b) || a.j - b.j);
+        const { j, v } = choices.shift();
+        used.push(v);
+        connected.add(key(i, j));
+        tie(i, j, kind, k, limit, 0, 0, damping);
+      }
+    }
+    const cage = Array.from({ length: 191 }, (_, i) => i).filter(
+      (i) => parts[i].kind !== "crush",
+    );
+    const nose = Array.from({ length: 191 }, (_, i) => i).filter(
+      (i) => parts[i].kind === "crush",
+    );
+    // Short diagonal ties reinforce the otherwise thin unsupported bay.
+    // Span at most one longitudinal station and release on local overload.
+    for (const i of nose) {
+      const local = [...nose, ...cage].filter((j) => {
+        const [x, y, z] = parts[i].p.map((v, k) => Math.abs(v - parts[j].p[k]));
+        return (
+          Math.abs(x - 0.4) < 1e-6 &&
+          Math.hypot(y, z) > 0.5 &&
+          Math.hypot(y, z) < 0.95
+        );
+      });
+      struts(i, local, 5, "frame", 170000, 0.18, 270);
+    }
+    for (const i of cage)
+      struts(
+        i,
+        cage.filter(
+          (j) =>
+            Math.hypot(...parts[i].p.map((x, h) => x - parts[j].p[h])) < 1.23,
+        ),
+        5,
+        "frame",
+        230000,
+        0.65,
+        310,
+      );
+    for (let i = 210; i < 234; i++)
+      struts(
+        i,
+        i < 222 ? nose : [...cage, ...nose],
+        6,
+        "clip",
+        27000,
+        0.22,
+        175,
+      );
+    // Axial stays triangulate the overhanging hood with the upper cage.
+    for (const a of [128, 129])
+      for (const b of [85, 86, 87, 88, 89, 90, 91, 92, 93, 94])
+        tie(a, b, "stay", 55000, 0.04, 0, 0, 180);
+    const seats = cage.filter((i) => parts[i].kind.startsWith("seat"));
+    for (const i of [195, 196, 198, 199, 204, 205])
+      struts(i, seats, 6, "rig", 14000, 0.55, 100);
+    for (const i of [200, 201, 202, 203, 206, 207, 208, 209])
+      struts(
+        i,
+        [195, 196, 198, 199, 204, 205, ...seats],
+        6,
+        "rig",
+        5400,
+        0.55,
+        42,
+      );
+  }
   const car = parts.length;
   function cube(p, r, m, kind) {
     return parts.push({ p, r, m, kind, box: true }) - 1;
@@ -344,7 +472,7 @@ fn neck(){
 }
 @compute @workgroup_size(128) fn evaluate(@builtin(global_invocation_id) id:vec3u){
  let i=id.x;
- if(i==0u){neck();}
+ ${probe === "springs" ? "" : "if(i==0u){neck();}"}
  if(i<N){
  let enabled=s[i].p.w>0.; sums[i].live=select(0u,1u,enabled);
  ${
@@ -900,7 +1028,10 @@ export async function captureMaterialYard({
       const record = inspectYard(model, frame, floats, words);
       if (
         probe ||
-        (support === "braced" && !record.row.hits && !striker && !overload)
+        ((support === "braced" || support === "truss") &&
+          !record.row.hits &&
+          !striker &&
+          !overload)
       )
         record.row.stability = measureSupport(model, floats, record.row);
       rows.push(record.row);

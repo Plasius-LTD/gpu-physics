@@ -106,3 +106,6 @@ void captureMaterialYard({speed:1.5,masonry:true,striped:true,anyImpact:true,sup
 import {verifyWallLedger,yardYawProbe} from "@plasius/gpu-physics/scenes";
 void captureMaterialYard({ledger:true,masonry:true,anyImpact:true,support:"braced",striped:true}).then(verifyWallLedger);
 void yardYawProbe(5).peakForce;
+import {verifyYardTruss} from "@plasius/gpu-physics/scenes";
+void verifyYardTruss().then(r=>r.samples[0].torque);
+void captureMaterialYard({support:"truss",speed:1.5,masonry:true,trial:"roll"});

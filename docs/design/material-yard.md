@@ -278,3 +278,38 @@ under a uniform rotation about Y. Lengths are unchanged. The finite transverse
 links use fixed reference directions and resist even a rigid rotation. The
 fixture is limited to straight impacts. A general vehicle needs local rotating
 frames and objective strain and damping, including angular momentum tests.
+
+### AI · Axial vehicle truss experiment
+
+Select `support: "truss"` explicitly. All vehicle members connect two moving
+endpoints. Each member uses current length minus rest length and relative
+velocity projected onto the current axis. A rigid rotation preserves lengths.
+Instantaneous rigid spin contributes zero radial speed. Each internal force
+has an opposite partner on the same line, so both net force and moment
+vanish before rounding. Finite equal and opposite integer impulses preserve
+linear balance. Component rounding leaves a small measurable moment.
+
+Replacing transverse springs one for one allowed four planar suspension
+arms to invert. Two upper tower attachments per wheel now triangulate the
+suspension. Local diagonals, sacrificial upper stays, panel clips and compliant
+seat and limb links supply the missing independent directions. The extra
+links add no point masses. They change load paths, stiffness and failure
+trajectories. These are illustrative parameters. The rig is not calibrated
+for occupant injury, steering or rollovers.
+
+`verifyYardTruss()` uses the actual evaluate kernel in isolation. It omits
+gravity, collisions, the neck angle spring and integration for this probe
+only. Four axes each receive a rigid translation, rotation and angular
+velocity with and without a 2 mm local offset. An independent double
+precision calculation checks every vehicle node against the GPU. Bounds
+include 1 N peak force discrepancy, 0.5 N m residual moment and exact net
+force cancellation. Unloaded energy must remain below 10 microjoules and
+relative strain below 1e-5. The loaded positive control must develop over
+100 N peak nodal force and 0.1 J stored energy.
+
+Use the same mapped gravity, roll, pulse, load, ledger and opening checks as
+AG/AH. Those runs retain the neck and all contact paths. This improvement
+covers the vehicle's structural links. The yard still has axis-aligned deck,
+masonry and crate cells, clipped fragments and wheel contact proxies. The
+unchanged AG support statistics measure displacement against initial vectors
+in straight travel. They are not invariant strain measures for turning.

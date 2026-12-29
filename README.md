@@ -566,3 +566,9 @@ mapped masonry impact and call `verifyWallLedger(capture)` from `/scenes`.
 This distinguishes signed momentum transfer including rubble from the older
 normal impulse counter. Use `yardYawProbe(5)` to quantify the straight-line
 model's resistance to rigid yaw. Neither diagnostic changes the load ramp.
+
+For the experimental vehicle, choose **Experimental axial truss** in the
+[material yard](docs/design/material-yard.md) or pass `support: "truss"`.
+Run `await verifyYardTruss()` from `@plasius/gpu-physics/scenes` for the
+isolated WebGPU spring checks. The default vehicle and AG braced reference
+remain available. This experiment does not provide rotating brick colliders.
