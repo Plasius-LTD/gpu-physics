@@ -74,3 +74,20 @@ test("documents the scheduling boundary and keeps publication admission independ
   assert.match(ciWorkflow, /Verify public artifact integrity/u);
   assert.doesNotMatch(ciWorkflow, /id-token: write|environment: production/u);
 });
+
+test("uploads only the mandatory lcov through the approved standalone Codecov action", () => {
+  const upload = ciWorkflow.match(/ {6}- name: Upload coverage to Codecov\n([\s\S]*?)\n {2}# BEGIN PLASIUS PUBLIC ARTIFACT INTEGRITY JOB/u);
+  assert.ok(upload);
+  assert.ok(ciWorkflow.indexOf("Enforce line coverage >= 80%") < upload.index);
+  assert.match(upload[1], /continue-on-error: true/u);
+  assert.match(upload[1], /uses: codecov\/codecov-action@b9fd7d16f6d7d1b5d2bec1a2887e65ceed900238/u);
+  assert.match(upload[1], /token: \$\{\{ secrets.CODECOV_TOKEN \}\}/u);
+  assert.match(upload[1], /files: \$\{\{ env.LCOV_FILE \}\}/u);
+  assert.match(upload[1], /disable_search: true/u);
+  assert.match(upload[1], /flags: unittests/u);
+  assert.match(upload[1], /fail_ci_if_error: true/u);
+  assert.match(upload[1], /slug: \$\{\{ github.repository \}\}/u);
+  assert.doesNotMatch(ciWorkflow, /python3 -m pip|codecovcli --verbose|skip_validation: true/u);
+  assert.match(ciWorkflow, /awk -v pct="\$PCT" 'BEGIN\{exit\(pct >= 80 \? 0 : 1\)\}'/u);
+  assert.doesNotMatch(cdWorkflow, /skip_validation: true/u);
+});
