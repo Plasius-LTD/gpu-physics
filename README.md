@@ -641,3 +641,61 @@ ledger example and call `verifyYardWork(run)` from the same entry.
 The [work ledger](docs/design/material-yard.md) separates contact, damping,
 retained deformation and numerical terms. For the supported steel witness
 choose 6 m/s. The earlier 12 m/s steel stress case failed energy balance. See the AL integration and qualification notes.
+
+
+## Authoritative solid bond fracture settlement (V1)
+
+Use `@plasius/gpu-physics/fracture` for portable, renderer-independent
+settlement of a **previously accepted** physical bond-severance decision.
+It is not a damage or spell-force solver, PVOX byte decoder, catalog editor,
+or a replacement for the existing GPU scene simulation.
+
+```ts
+import { createPvoxFractureSettlementV1 } from '@plasius/gpu-physics/fracture';
+import type { PvoxFractureSourceV1, PvoxFractureCommitV1 } from '@plasius/gpu-physics/fracture';
+
+// Provided by the authenticated host after PVOX solid collision, reviewed
+// physical inventory/mass/bond evidence, and placement journal validation.
+declare const verifiedSolidProjection: PvoxFractureSourceV1;
+declare const acceptedBondChange: PvoxFractureCommitV1;
+
+const settlement = createPvoxFractureSettlementV1(verifiedSolidProjection);
+const result = settlement.apply(acceptedBondChange);
+const fragments = result.snapshot.fragments;
+```
+
+The host owns authorization, asset/journal attestation validation, actual
+physical force and bond-failure decisions, and correspondence between the
+accepted severance and canonical collision edit. The source is an explicit
+`geometryMode: 'solid'` and `occupancyKind: 'verified-solid-collision'`
+projection of complete occupied cubic cells, reviewed material region
+inventory, positive quantized cell masses and explicit face-neighbour bonds.
+Shell/render LOD occupancy cannot establish physical interiors. The current
+released shell-only compiler is not a complete solid/destruction source.
+
+The settlement checks exact placement/base/page-set/grid identity, current
+revision/root/previous journal hash, and sequential resulting link. It removes
+only existing active bonds explicitly accepted by the host. Adjacent cells
+without a reviewed bond are not welded. A cut through a cycle does not split
+a body while another bond path survives. An exact recent operation replay
+does not sever twice; stale, conflicting, foreign or already severed requests
+fail closed. Precommit cancellation or malformed input leaves the in-memory
+state unchanged.
+
+Each component contains the original ascending occupied cell indices, remaining
+bond pairs, stable minimum cell index anchor (within source placement), exact
+mass in integer microkilograms, exact material-region mass/count ledger, cell
+bounds, metric centre of mass and symmetric inertia tensor about the centroid
+`[xx, yy, zz, xy, xz, yz]` in kg m². No cell is deleted or duplicated.
+The placement link is the source journal anchor for the fracture transaction,
+not a claim that every newly detached fragment still belongs to that canonical
+placement. The host chooses distinct fragment placements, reconciles dirty
+collision occupancy and transfers momentum through its authoritative dynamics.
+The returned dirty bond bounds cover severance endpoints only, not the complete
+world dirty region after moving fragments.
+
+This first slice is deterministic, bounded, CPU topology/physical-property
+settlement. It does not compute break thresholds, impulses, dynamic body
+motions, material phase changes, canonical roots/patches or signatures, and
+does not publish or persist the result. The host retains the accepted
+operation history for durable replay. See [ADR-0011](docs/adrs/adr-0011-pvox-fracture-settlement.md).

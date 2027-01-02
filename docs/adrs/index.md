@@ -11,3 +11,4 @@
 - [ADR-0009 — Package-owned WebGPU qualification scenes](./adr-0009-webgpu-scenes.md)
 
 - [ADR-0010: Fixed-step streamed capsule controller](./adr-0010-streamed-capsule-controller.md)
+- [ADR-0011: Authoritative PVOX solid bond-fracture settlement](./adr-0011-pvox-fracture-settlement.md)
