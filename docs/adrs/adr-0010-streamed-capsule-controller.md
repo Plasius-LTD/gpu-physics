@@ -26,8 +26,13 @@ before the correction. Initial overlapping geometry freezes the actor for host
 reconciliation instead of selecting a teleport/depenetration direction.
 
 This is a conservative deterministic axis-order controller for static boxes;
-it is not a general dynamic body solver. At unsupported edges gravity continues,
-and no visual LOD may be used to manufacture collision. The first slice does not
+it is not a general dynamic body solver. At unsupported edges gravity continues: a shallow rounded upward normal
+projects bounded remaining fall displacement tangentially, then reuses exact
+axis sweeps for outward clearance and the remaining fall. Additional streamed
+footprint coverage is required before committing that clearance; if absent,
+retain the prior safe state. Simultaneous normals use deterministic ordering
+and opposing wedged contacts never invent support or cancel falling velocity.
+No visual LOD may be used to manufacture collision. The first slice does not
 claim slopes, step-up, jump, swimming, buoyancy, crouching or moving colliders.
 
 ## Streaming authority and bounds

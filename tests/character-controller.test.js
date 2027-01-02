@@ -173,3 +173,56 @@ test("a capsule walks under a touching cave ceiling but cannot enter a lower pas
   assert.equal(limited.velocity[0],0);
   assert.equal(limited.grounded,true);
 });
+
+test("unsupported rounded floor edge slides off without cancelling gravity or penetrating real collision",()=>{
+  const floor={min:[0,-1,0],max:[2,0,4]};
+  const c=createCharacterControllerV1(config,[2.39,2,2]);
+  const world=query(0,[{...tile(0,0),colliders:[floor]}]);
+  let frame=c.getSnapshot(),observedEdge=false;
+  for(let i=0;i<30;i++){
+    frame=c.step(input(),world);
+    assert.equal(frame.status,"advanced");
+    assert.equal(frame.grounded,false);
+    if(frame.position[1]<.9&&frame.position[0]<2.4)observedEdge=true;
+    // The actual capsule is the sphere against the vertically expanded floor.
+    const closest=frame.position.map((p,k)=>Math.max([0,-1.5,0][k],Math.min([2,.5,4][k],p)));
+    assert.ok(Math.hypot(...frame.position.map((p,k)=>p-closest[k]))>=.4-1e-8);
+  }
+  assert.ok(observedEdge||frame.position[0]>=2.4);
+  assert.ok(frame.position[1]<-1,JSON.stringify(frame));
+  assert.ok(frame.position[0]>=2.4);
+  assert.ok(frame.velocity[1]<0);
+});
+
+test("edge clearance admission checks additional streamed columns before moving off the edge",()=>{
+  const floor={min:[0,-1,0],max:[3.199,0,4]};
+  const c=createCharacterControllerV1(config,[3.589,2,2]);
+  const only={...tile(0,0),colliders:[floor]};
+  let previous=c.getSnapshot(),blocked;
+  for(let i=0;i<10;i++){
+    const frame=c.step(input(),query(0,[only]));
+    if(frame.status==="missing-collision"){blocked=frame;break;}
+    previous=frame;
+  }
+  assert.ok(blocked);
+  assert.equal(blocked.tick,previous.tick);
+  assert.deepEqual(blocked.position,previous.position);
+  assert.deepEqual(blocked.velocity,previous.velocity);
+  const resumed=c.step(input(),query(0,[only,{...tile(1,0),colliders:[]}]));
+  assert.equal(resumed.status,"advanced");
+  assert.equal(resumed.grounded,false);
+  assert.ok(resumed.position[0]>3.589&&resumed.position[1]<previous.position[1]);
+});
+
+test("opposing unsupported wedge contacts cannot invent support or tunnel and remain deterministic",()=>{
+  const colliders=[{min:[0,-1,0],max:[1.61,0,4]},{min:[2.39,-1,0],max:[4,0,4]}];
+  const a=createCharacterControllerV1(config,[2,2,2]),b=createCharacterControllerV1(config,[2,2,2]);
+  let final;
+  for(let i=0;i<12;i++){
+    final=a.step(input(),query(0,[{...tile(0,0),colliders}]));
+    assert.deepEqual(final,b.step(input(),query(0,[{...tile(0,0),colliders:colliders.toReversed()}])));
+    assert.equal(final.grounded,false);
+    assert.equal(final.status,"advanced");
+  }
+  close(final.position[0],2);assert.ok(final.velocity[1]<-5);
+});

@@ -286,6 +286,7 @@ export function createCharacterControllerV1(config, initialCenter) {
     let time = 1;
     let contacted = false;
     let supporting = false;
+    let normal = null;
     for (const collider of colliders) {
       // Along an axis the perpendicular separation never changes. If the
       // perpendicular distance is already the radius, this path can only
@@ -301,13 +302,40 @@ export function createCharacterControllerV1(config, initialCenter) {
       if (contact.time < time) {
         time = contact.time;
         supporting = false;
+        normal = null;
       }
       if (contact.time === time) {
         contacted = true;
         supporting ||= contact.normal[1] >= .5;
+        // Deterministic tie-breaking for simultaneous unsupported normals.
+        if (!normal || contact.normal[0] < normal[0] ||
+          (contact.normal[0] === normal[0] && (contact.normal[1] < normal[1] ||
+            (contact.normal[1] === normal[1] && contact.normal[2] < normal[2])))) normal = contact.normal;
       }
     }
-    return { position: at(center, displacement, time), contacted, supporting };
+    return { position: at(center, displacement, time), contacted, supporting, normal };
+  }
+
+  function coveredPath(start,target,columns) {
+    const minTileX = Math.floor(number(Math.min(start[0], target[0])-radius, coordinateLimit, "sweep min x")/tileSize);
+    const maxTileX = Math.floor(number(Math.max(start[0], target[0])+radius, coordinateLimit, "sweep max x")/tileSize);
+    const minTileZ = Math.floor(number(Math.min(start[2], target[2])-radius, coordinateLimit, "sweep min z")/tileSize);
+    const maxTileZ = Math.floor(number(Math.max(start[2], target[2])+radius, coordinateLimit, "sweep max z")/tileSize);
+    number(Math.min(start[1],target[1])-height/2, coordinateLimit, "sweep min y");
+    number(Math.max(start[1],target[1])+height/2, coordinateLimit, "sweep max y");
+    if ((maxTileX-minTileX+1)*(maxTileZ-minTileZ+1)>CHARACTER_TILE_LIMIT)
+      throw new RangeError("Character swept footprint exceeds collision column budget.");
+    const colliders = [];
+    let coarse = false;
+    for(let tx=minTileX;tx<=maxTileX;tx++) {
+      for(let tz=minTileZ;tz<=maxTileZ;tz++) {
+        const column = columns.get(`${tx}:${tz}`);
+        if (!column) return null;
+        coarse ||= column.quality === "coarse";
+        for (const collider of column.colliders) colliders.push(collider);
+      }
+    }
+    return {colliders,coarse};
   }
 
   return {
@@ -332,24 +360,10 @@ export function createCharacterControllerV1(config, initialCenter) {
       const target = at(position, displacement, 1);
       // The rectangular swept footprint conservatively contains the x-then-z
       // motion path and the entire capsule radius even if a wall stops an axis.
-      const minTileX = Math.floor(number(Math.min(position[0], target[0])-radius, coordinateLimit, "sweep min x")/tileSize);
-      const maxTileX = Math.floor(number(Math.max(position[0], target[0])+radius, coordinateLimit, "sweep max x")/tileSize);
-      const minTileZ = Math.floor(number(Math.min(position[2], target[2])-radius, coordinateLimit, "sweep min z")/tileSize);
-      const maxTileZ = Math.floor(number(Math.max(position[2], target[2])+radius, coordinateLimit, "sweep max z")/tileSize);
-      number(Math.min(position[1],target[1])-height/2, coordinateLimit, "sweep min y");
-      number(Math.max(position[1],target[1])+height/2, coordinateLimit, "sweep max y");
-      if ((maxTileX-minTileX+1)*(maxTileZ-minTileZ+1)>CHARACTER_TILE_LIMIT)
-        throw new RangeError("Character swept footprint exceeds collision column budget.");
-      const colliders = [];
-      let coarse = false;
-      for(let tx=minTileX;tx<=maxTileX;tx++) {
-        for(let tz=minTileZ;tz<=maxTileZ;tz++) {
-          const column = columns.get(`${tx}:${tz}`);
-          if (!column) return blocked("missing-collision", query.revision);
-          coarse ||= column.quality === "coarse";
-          for (const collider of column.colliders) colliders.push(collider);
-        }
-      }
+      const coverage=coveredPath(position,target,columns);
+      if(!coverage)return blocked("missing-collision",query.revision);
+      const {colliders}=coverage;
+      let coarse=coverage.coarse;
       // An edit may introduce geometry intersecting a previously safe actor.
       // Stop rather than choosing an unbounded depenetration direction or
       // falsely declaring support; the authoritative host must reconcile it.
@@ -361,11 +375,35 @@ export function createCharacterControllerV1(config, initialCenter) {
 
       const horizontalX = sweepAxis(position,[displacement[0],0,0],colliders);
       const horizontalZ = sweepAxis(horizontalX.position,[0,0,displacement[2]],colliders);
-      const vertical = sweepAxis(horizontalZ.position,[0,displacement[1],0],colliders);
+      let vertical = sweepAxis(horizontalZ.position,[0,displacement[1],0],colliders);
+      let edgeVx=0,edgeVz=0;
+      if(vertical.contacted&&!vertical.supporting&&vertical.normal&&vertical.normal[1]>0) {
+        // A rounded edge with a shallow upward normal is not a supporting
+        // floor. Project the remaining gravity displacement tangentially,
+        // then use the existing exact axis sweeps for lateral clearance and
+        // the remaining fall. Never tunnel through another obstacle.
+        const remaining=target[1]-vertical.position[1];
+        const [nx,ny,nz]=vertical.normal;
+        const dx=-remaining*ny*nx,dz=-remaining*ny*nz;
+        const scale=Math.min(1,radius/Math.hypot(dx,dz));
+        const slide=[dx*scale,remaining,dz*scale];
+        const edgeStart=vertical.position;
+        const edgeCoverage=coveredPath(edgeStart,at(edgeStart,slide,1),columns);
+        if(!edgeCoverage)return blocked("missing-collision",query.revision);
+        coarse ||= edgeCoverage.coarse;
+        const lateralX=sweepAxis(edgeStart,[slide[0],0,0],edgeCoverage.colliders);
+        const lateralZ=sweepAxis(lateralX.position,[0,0,slide[2]],edgeCoverage.colliders);
+        edgeVx=(lateralZ.position[0]-edgeStart[0])/dt;
+        edgeVz=(lateralZ.position[2]-edgeStart[2])/dt;
+        vertical=sweepAxis(lateralZ.position,[0,remaining,0],edgeCoverage.colliders);
+      }
       // All validation and queries completed; commit one deterministic step.
       position = vertical.position;
-      velocity = [horizontalX.contacted ? 0 : vx, vertical.contacted ? 0 : vy, horizontalZ.contacted ? 0 : vz];
       grounded = vertical.contacted && vertical.supporting;
+      // Non-supporting edge/wedge contacts preserve falling velocity. The
+      // swept position still stops at collision, never inventing support.
+      velocity = [(horizontalX.contacted ? 0 : vx)+edgeVx, grounded ? 0 : vy,
+        (horizontalZ.contacted ? 0 : vz)+edgeVz];
       collisionRevision = query.revision;
       collisionQuality = coarse ? "coarse" : "detail";
       status = "advanced";
