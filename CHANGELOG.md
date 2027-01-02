@@ -9,7 +9,7 @@
 ## [Unreleased]
 
 - **Added**
-  - (placeholder)
+  - Versioned deterministic occupied-voxel capsule sweep shared by browser and authoritative host movement; verified occupancy unions, mirrored placements, explicit bounded legacy outward retreat (#29).
 
 - **Changed**
   - (placeholder)

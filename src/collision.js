@@ -412,3 +412,84 @@ export function createCharacterControllerV1(config, initialCenter) {
     },
   };
 }
+
+/** Bounds for a portable occupied-cell query. No renderer, world clock,
+ * authority, mutable source asset, or visual LOD selection is involved. */
+export const occupiedVoxelCapsuleLimits = Object.freeze({
+  maxProfiles: 4, maxDimension: 256, maxCellsPerProfile: 1_048_576,
+  maxTotalCells: 2_097_152, maxDisplacementM: 16,
+});
+
+/** Construct an immutable union of authoritative occupied local cells. Exact
+ * capsule contact uses the existing sphere/AABB kernels after vertically
+ * extruding each occupied cell by the capsule's central segment. */
+export function createOccupiedVoxelCapsuleColliderV1(config) {
+  record(config, "occupied voxel collider");
+  if (config.schemaVersion !== 1) throw new RangeError("Unsupported occupied voxel collider version.");
+  const centre = [...vector(config.centre, collisionLimits.maxCoordinate, "occupied voxel centre")];
+  const limits = occupiedVoxelCapsuleLimits;
+  if (!Array.isArray(config.profiles) || !config.profiles.length || config.profiles.length > limits.maxProfiles) {
+    throw new RangeError("Occupied voxel profile count is out of bounds.");
+  }
+  let totalCells = 0;
+  const profiles = config.profiles.map((p) => {
+    record(p, "occupied voxel profile");
+    const origin = [...vector(p.origin, collisionLimits.maxCoordinate, "occupied voxel origin")];
+    const cellSize = number(p.cellSize, collisionLimits.maxCoordinate, "occupied voxel cell size", .000001);
+    const dimensions = [...vector(p.dimensions, limits.maxDimension, "occupied voxel dimensions")];
+    if (dimensions.some(n => !Number.isSafeInteger(n) || n < 1)) throw new RangeError("Invalid occupied voxel dimensions.");
+    const volume = dimensions.reduce((v,n) => v*n,1);
+    totalCells += volume;
+    if (volume > limits.maxCellsPerProfile || totalCells > limits.maxTotalCells) throw new RangeError("Occupied voxel volume exceeds query limits.");
+    vector(origin.map((o,i)=>o+dimensions[i]*cellSize), collisionLimits.maxCoordinate, "occupied voxel extent");
+    if (!Array.isArray(p.occupied) || !p.occupied.length || p.occupied.length > volume || p.occupied.some(i => !Number.isSafeInteger(i) || i < 0 || i >= volume)) {
+      throw new RangeError("Invalid occupied voxel indices.");
+    }
+    const occupied = new Set(p.occupied);
+    if (occupied.size !== p.occupied.length) throw new RangeError("Duplicate occupied voxel index.");
+    return {origin,cellSize,dimensions,occupied};
+  });
+  return Object.freeze({
+    sweep(request) {
+      record(request,"occupied voxel capsule sweep");
+      const from = vector(request.fromFoot, collisionLimits.maxCoordinate,"capsule start foot");
+      const to = vector(request.toFoot, collisionLimits.maxCoordinate,"capsule end foot");
+      if (Math.hypot(...to.map((v,i)=>v-from[i])) > limits.maxDisplacementM) throw new RangeError("Occupied voxel capsule displacement exceeds query limits.");
+      const radius = number(request.radiusM, 32,"capsule radius",.000001);
+      const height = number(request.heightM, 64,"capsule height",radius*2);
+      if (typeof request.allowOverlappingOutwardRetreat !== "boolean") throw new TypeError("Explicit legacy retreat policy required.");
+      const p = request.placement;
+      record(p,"occupied voxel placement");
+      const translation = vector(p.translation, collisionLimits.maxCoordinate,"occupied voxel translation");
+      const scale = number(p.scale, 1000,"occupied voxel scale",.001);
+      const yaw = number(p.yawRadians, collisionLimits.maxCoordinate,"occupied voxel yaw");
+      if (typeof p.mirrorZ !== "boolean") throw new TypeError("Explicit mirror policy required.");
+      const c = Math.cos(yaw), s = Math.sin(yaw), mirror = p.mirrorZ ? -1 : 1;
+      const local = ([x,y,z]) => {
+        const a = x-translation[0], b = z-translation[2];
+        return [(c*a-s*b)/scale,(y+height/2-translation[1])/scale,mirror*(s*a+c*b)/scale];
+      };
+      const a = local(from), b = local(to), delta = b.map((v,i)=>v-a[i]);
+      const rad = radius/scale, half = (height/2-radius)/scale;
+      let hit = false, overlapsStart = false;
+      for (const {origin:[ox,oy,oz],dimensions:[gx,gy,gz],cellSize:h,occupied} of profiles) {
+        const lo = (a,b,o,pad)=>Math.floor((Math.min(a,b)-pad-o)/h);
+        const hi = (a,b,o,pad)=>Math.floor((Math.max(a,b)+pad-o)/h);
+        for(let z=Math.max(0,lo(a[2],b[2],oz,rad));z<=Math.min(gz-1,hi(a[2],b[2],oz,rad));z++)
+          for(let y=Math.max(0,lo(a[1],b[1],oy,rad+half));y<=Math.min(gy-1,hi(a[1],b[1],oy,rad+half));y++)
+            for(let x=Math.max(0,lo(a[0],b[0],ox,rad));x<=Math.min(gx-1,hi(a[0],b[0],ox,rad));x++) {
+              if(!occupied.has(x+gx*(y+gy*z)))continue;
+              const box={min:[ox+x*h,oy+y*h-half,oz+z*h],max:[ox+(x+1)*h,oy+(y+1)*h+half,oz+(z+1)*h]};
+              const start=intersectSphereAabb({center:a,radius:rad},box),end=intersectSphereAabb({center:b,radius:rad},box);
+              overlapsStart ||= (start?.penetration??0)>EPSILON;
+              const swept=sweepSphereAabb({center:a,radius:rad},delta,box);
+              // Touching contact that moves away is not positive penetration.
+              if(swept&&!(swept.startsInContact&&(start?.penetration??0)<=EPSILON&&!end))hit=true;
+            }
+      }
+      const outward = overlapsStart && Math.hypot(b[0]-centre[0],b[2]-centre[2]) > Math.hypot(a[0]-centre[0],a[2]-centre[2])+EPSILON;
+      const legacyRetreat = hit && request.allowOverlappingOutwardRetreat && outward;
+      return Object.freeze({blocked:hit&&!legacyRetreat,overlapsStart,legacyRetreat});
+    },
+  });
+}

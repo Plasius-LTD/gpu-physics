@@ -81,3 +81,45 @@ export interface CharacterControllerV1 {
 }
 /** Deterministic upright capsule vs static AABBs, with complete-column coverage admission. */
 export function createCharacterControllerV1(config: CharacterControllerConfig, initialCenter: CollisionVector3): CharacterControllerV1;
+
+/** Exact bounded occupied-cell profiles; indices are x + dx * (y + dy * z). */
+export interface OccupiedVoxelProfileV1 {
+  readonly origin: readonly number[];
+  readonly dimensions: readonly number[];
+  readonly cellSize: number;
+  readonly occupied: readonly number[];
+}
+export interface OccupiedVoxelCapsuleConfigV1 {
+  readonly schemaVersion: 1;
+  readonly centre: readonly number[];
+  readonly profiles: readonly OccupiedVoxelProfileV1[];
+}
+export interface OccupiedVoxelPlacementV1 {
+  readonly translation: CollisionVector3;
+  readonly scale: number;
+  readonly yawRadians: number;
+  readonly mirrorZ: boolean;
+}
+export interface OccupiedVoxelCapsuleSweepV1 {
+  readonly fromFoot: CollisionVector3;
+  readonly toFoot: CollisionVector3;
+  readonly heightM: number;
+  readonly radiusM: number;
+  readonly placement: OccupiedVoxelPlacementV1;
+  /** Only positive initial overlap may retreat strictly outward from the asset centre. */
+  readonly allowOverlappingOutwardRetreat: boolean;
+}
+export interface OccupiedVoxelCapsuleReceiptV1 {
+  readonly blocked: boolean;
+  readonly overlapsStart: boolean;
+  readonly legacyRetreat: boolean;
+}
+export interface OccupiedVoxelCapsuleColliderV1 {
+  sweep(request: OccupiedVoxelCapsuleSweepV1): OccupiedVoxelCapsuleReceiptV1;
+}
+export const occupiedVoxelCapsuleLimits: Readonly<{
+  maxProfiles: 4; maxDimension: 256; maxCellsPerProfile: 1048576;
+  maxTotalCells: 2097152; maxDisplacementM: 16;
+}>;
+/** Deterministic immutable union of verified occupancy tiers, independent of render LOD. */
+export function createOccupiedVoxelCapsuleColliderV1(config: OccupiedVoxelCapsuleConfigV1): OccupiedVoxelCapsuleColliderV1;

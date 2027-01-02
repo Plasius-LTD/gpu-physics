@@ -1,0 +1,33 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as collision from '../src/collision.js';
+const profile={origin:[0,0,0],dimensions:[4,4,4],cellSize:1,occupied:[1+4*(0+4*1),1+4*(1+4*1)]};
+const tile=(overrides={})=>({translation:[0,0,0],scale:1,yawRadians:0,mirrorZ:false,...overrides});
+const request=(fromFoot,toFoot,overrides={})=>({fromFoot,toFoot,heightM:1.65,radiusM:.38,placement:tile(),allowOverlappingOutwardRetreat:false,...overrides});
+test('native occupied grids block body sweep, not empty space or overhead clearance',()=>{
+ const collider=collision.createOccupiedVoxelCapsuleColliderV1({schemaVersion:1,centre:[1.5,1,1.5],profiles:[profile]});
+ assert.equal(collider.sweep(request([0,0,1.5],[2.5,0,1.5])).blocked,true);
+ assert.equal(collider.sweep(request([0,0,3.5],[2.5,0,3.5])).blocked,false);
+ assert.equal(collider.sweep(request([0,3,1.5],[2.5,3,1.5])).blocked,false);
+ const overlap=collider.sweep(request([1.5,0,1.5],[1.5,0,1.5]));assert.equal(overlap.blocked,true);assert.equal(overlap.overlapsStart,true);
+ assert.equal(collider.sweep(request([1.5,0,1.5],[.9,0,1.5])).blocked,true);
+ assert.equal(collider.sweep(request([1.5,0,1.5],[.9,0,1.5],{allowOverlappingOutwardRetreat:true})).blocked,false);
+ assert.equal(collider.sweep(request([1.3,0,1.5],[1.5,0,1.5],{allowOverlappingOutwardRetreat:true})).blocked,true);
+ assert.equal(collider.sweep(request([0,0,1.5],[1.5,0,1.5],{allowOverlappingOutwardRetreat:true})).blocked,true);
+});
+test('mirrored scaled rotated placement remains authoritative across native tier union and does not retain mutable source state',()=>{
+ const finer={origin:[0,0,0],dimensions:[8,8,8],cellSize:.5,occupied:[6+8*(0+8*5)]};
+ const collider=collision.createOccupiedVoxelCapsuleColliderV1({schemaVersion:1,centre:[1.5,1,1.5],profiles:[profile,finer]});
+ const placement=tile({translation:[10,-.2,20],scale:2,yawRadians:.63,mirrorZ:true}),c=Math.cos(.63)*2,s=Math.sin(.63)*2;
+ const world=([x,y,z])=>[10+c*x-s*z,-.2+2*y,20-s*x-c*z];
+ const hit=collider.sweep(request(world([2.1,0,2.75]),world([3.5,0,2.75]),{placement}));assert.equal(hit.blocked,true);
+ finer.occupied.length=0;
+ assert.deepEqual(collider.sweep(request(world([2.1,0,2.75]),world([3.5,0,2.75]),{placement})),hit);
+ assert.equal(collider.sweep(request(world([2.1,0,3.75]),world([3.5,0,3.75]),{placement})).blocked,false);
+});
+test('unknown/unbounded geometry and invalid movement inputs reject before any result',()=>{
+ const config={schemaVersion:1,centre:[1.5,1,1.5],profiles:[profile]};
+ for(const invalid of [{...config,schemaVersion:2},{...config,profiles:[]},{...config,profiles:[{...profile,occupied:[64]}]},{...config,profiles:[{...profile,occupied:[17,17]}]},{...config,profiles:[{...profile,dimensions:[257,1,1]}]},{...config,profiles:[{...profile,cellSize:0}]},{...config,centre:[0,0,NaN]}]) assert.throws(()=>collision.createOccupiedVoxelCapsuleColliderV1(invalid));
+ const collider=collision.createOccupiedVoxelCapsuleColliderV1(config);
+ for(const r of [request([NaN,0,0],[0,0,1]),request([0,0,0],[1,0,1],{placement:tile({scale:0})}),request([0,0,0],[1,0,1],{placement:tile({mirrorZ:'yes'})}),request([0,0,0],[1,0,1],{heightM:.5}),request([0,0,0],[1,0,1],{allowOverlappingOutwardRetreat:'yes'}),request([0,0,0],[100,0,0])])assert.throws(()=>collider.sweep(r));
+});
