@@ -45,3 +45,27 @@ test('legacy retreat cannot cross its centre even if the endpoint is farther out
  assert.equal(sweep([.8,0,.5],[2,0,.5]).legacyRetreat,true);
  assert.equal(sweep([.5,0,.5],[2,0,.5]).legacyRetreat,true);
 });
+
+test('both exact lower and upper swept grid-face contacts are admitted inclusively',()=>{
+ const collider=collision.createOccupiedVoxelCapsuleColliderV1({schemaVersion:1,centre:[.5,.5,.5],profiles:[{origin:[0,0,0],dimensions:[1,1,1],cellSize:1,occupied:[0]}]});
+ const sweep=(from,to)=>collider.sweep(request(from,to,{heightM:2,radiusM:.5}));
+ assert.equal(sweep([-1,0,.5],[-.5,0,.5]).blocked,true);
+ assert.equal(sweep([2,0,.5],[1.5,0,.5]).blocked,true);
+});
+test('tangential initial touch can slide without penetration, but stationary contact and incoming motion remain blocked',()=>{
+ const collider=collision.createOccupiedVoxelCapsuleColliderV1({schemaVersion:1,centre:[.5,.5,.5],profiles:[{origin:[0,0,0],dimensions:[1,1,1],cellSize:1,occupied:[0]}]});
+ const sweep=(from,to)=>collider.sweep(request(from,to));
+ assert.equal(sweep([-.38,0,.3],[-.38,0,.7]).blocked,false);
+ assert.equal(sweep([-.38,0,.3],[-.38,0,.3]).blocked,true);
+ assert.equal(sweep([-.38,0,.3],[-.2,0,.7]).blocked,true);
+});
+test('validated scaled world geometry near a local coordinate boundary uses internal bounded contact kernels',()=>{
+ const collider=collision.createOccupiedVoxelCapsuleColliderV1({schemaVersion:1,centre:[999999.5,.5,.5],profiles:[{origin:[999999,0,0],dimensions:[1,1,1],cellSize:1,occupied:[0]}]});
+ const p=tile({scale:.001});
+ // The exact reported tiny cell is below the rounded bottom capsule
+ // edge here; it is clear geometrically, but must not throw. Move the
+ // foot .5m down to put the cell against the central capsule segment.
+ assert.equal(collider.sweep(request([1000.1,0,.0005],[1000.2,0,.0005],{placement:p})).blocked,false);
+ assert.equal(collider.sweep(request([1000.1,-.5,.0005],[1000.2,-.5,.0005],{placement:p})).blocked,true);
+ assert.equal(collider.sweep(request([1001,0,.0005],[1001.1,0,.0005],{placement:p})).blocked,false);
+});

@@ -43,6 +43,16 @@ squared-distance derivative must be nonnegative at departure, guaranteeing
 monotonic separation over the whole segment rather than accepting an inward
 centre crossing. Both exact reported negatives were red before, then green.
 Built ESM and CJS exercise equivalent real contact/retreat receipts. Existing character traversal
-and fracture behavior are unchanged. Full package suite 203/203, strict TS,
+and fracture behavior are unchanged. Full package suite 206/206, strict TS,
 lint and public package verification passed locally; standard protected review
 and publication remain required.
+
+The subsequent exact review verified inclusive lower swept-cell contact,
+nonpenetrating tangential movement (stationary contact remains blocked),
+and a tiny-scale transform near the local coordinate limit. All three
+reproduced red before correction. The public world/placement configuration
+is still bounded; internal exact sphere/rounded-box kernels receive the
+validated transformed local numbers without incorrectly imposing the
+public world-coordinate limit on the local capsule. Both the exact
+reported geometrically clear rounded-bottom case and a true central
+segment overlap are tested.

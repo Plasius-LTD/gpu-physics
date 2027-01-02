@@ -473,18 +473,21 @@ export function createOccupiedVoxelCapsuleColliderV1(config) {
       const rad = radius/scale, half = (height/2-radius)/scale;
       let hit = false, overlapsStart = false;
       for (const {origin:[ox,oy,oz],dimensions:[gx,gy,gz],cellSize:h,occupied} of profiles) {
-        const lo = (a,b,o,pad)=>Math.floor((Math.min(a,b)-pad-o)/h);
-        const hi = (a,b,o,pad)=>Math.floor((Math.max(a,b)+pad-o)/h);
+        const lo = (a,b,o,pad)=>Math.floor((Math.min(a,b)-pad-o-EPSILON)/h);
+        const hi = (a,b,o,pad)=>Math.floor((Math.max(a,b)+pad-o+EPSILON)/h);
         for(let z=Math.max(0,lo(a[2],b[2],oz,rad));z<=Math.min(gz-1,hi(a[2],b[2],oz,rad));z++)
           for(let y=Math.max(0,lo(a[1],b[1],oy,rad+half));y<=Math.min(gy-1,hi(a[1],b[1],oy,rad+half));y++)
             for(let x=Math.max(0,lo(a[0],b[0],ox,rad));x<=Math.min(gx-1,hi(a[0],b[0],ox,rad));x++) {
               if(!occupied.has(x+gx*(y+gy*z)))continue;
               const box={min:[ox+x*h,oy+y*h-half,oz+z*h],max:[ox+(x+1)*h,oy+(y+1)*h+half,oz+(z+1)*h]};
-              const start=intersectSphereAabb({center:a,radius:rad},box),end=intersectSphereAabb({center:b,radius:rad},box);
+              // Inputs, transform, scale and extents are bounded above. The
+              // local centre may exceed world-coordinate bounds after scaling,
+              // so use the same validated internals, not public world wrappers.
+              const start=sphereBoxContact({center:a,radius:rad},box),end=sphereBoxContact({center:b,radius:rad},box);
               overlapsStart ||= (start?.penetration??0)>EPSILON;
-              const swept=sweepSphereAabb({center:a,radius:rad},delta,box);
+              const swept=sweepRoundedBox({center:a,radius:rad},delta,box);
               // Touching contact that moves away is not positive penetration.
-              const separatingTouch = start && start.penetration<=EPSILON && !end && dot(delta,start.normal)>=0;
+              const separatingTouch = start && start.penetration<=EPSILON && (end?.penetration??0)<=EPSILON && dot(delta,delta)>0 && dot(delta,start.normal)>=0;
               if(swept&&!(swept.startsInContact&&separatingTouch))hit=true;
             }
       }
