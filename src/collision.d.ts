@@ -29,3 +29,55 @@ export function sweepSphereAabb(moving: CollisionSphere, displacement: Collision
 export function sweepAabb(moving: CollisionAabb, displacement: CollisionVector3, target: CollisionAabb): CollisionSweepHit | null;
 /** One semi-implicit Euler step, without mutation. Throws if the result exceeds bounds. */
 export function integrateKinematic(state: KinematicState, acceleration: CollisionVector3, deltaSeconds: number): KinematicState;
+
+/** Upright capsule in metres. The fixed step uses caller-supplied collision snapshots. */
+export interface CharacterControllerConfig {
+  readonly schemaVersion: 1;
+  readonly radiusM: number;
+  readonly heightM: number;
+  readonly tileSizeM: number;
+  readonly fixedStepSeconds: number;
+  /** Positive downward gravity magnitude. */
+  readonly gravityMps2: number;
+  readonly maxHorizontalSpeedMps: number;
+  readonly maxFallSpeedMps: number;
+}
+export interface CharacterCollisionColumnV1 {
+  /** Integer x/z coordinates in the host's continuous collision grid. */
+  readonly tx: number;
+  readonly tz: number;
+  readonly revision: number;
+  /** Both qualities are authoritative; visual meshes must not be substituted. */
+  readonly quality: "detail" | "coarse";
+  /** Complete stationary collision in this column, including known-empty []. */
+  readonly colliders: readonly CollisionAabb[];
+}
+export interface CharacterCollisionQuery {
+  readonly schemaVersion: 1;
+  /** Monotonic authoritative collision revision; every column must match it. */
+  readonly revision: number;
+  readonly tiles: readonly CharacterCollisionColumnV1[];
+}
+export interface CharacterMovementInput {
+  /** Desired x/z velocity in metres/second. */
+  readonly horizontalVelocityMps: readonly [number, number];
+}
+export interface CharacterMovementFrame {
+  readonly schemaVersion: 1;
+  readonly tick: number;
+  readonly collisionRevision: number | null;
+  readonly status: "ready" | "advanced" | "missing-collision" | "stale-collision" | "overlapping-collision";
+  readonly collisionQuality: "detail" | "coarse" | null;
+  /** Capsule centre in world metres. */
+  readonly position: CollisionVector3;
+  readonly velocity: CollisionVector3;
+  /** False while blocked: an unloaded or stale world cannot certify support. */
+  readonly grounded: boolean;
+}
+export interface CharacterControllerV1 {
+  /** One configured fixed step; a blocked step retains position, velocity and tick. */
+  step(input: CharacterMovementInput, query: CharacterCollisionQuery): CharacterMovementFrame;
+  getSnapshot(): CharacterMovementFrame;
+}
+/** Deterministic upright capsule vs static AABBs, with complete-column coverage admission. */
+export function createCharacterControllerV1(config: CharacterControllerConfig, initialCenter: CollisionVector3): CharacterControllerV1;

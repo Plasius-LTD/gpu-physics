@@ -13,3 +13,31 @@ if (result) { const time: number = result.time; const normal: CollisionVector3 =
 integrateKinematic({position:[0,0], velocity:zero}, zero, 1/60);
 // @ts-expect-error A box cannot be passed as a sphere.
 intersectSpheres({min:zero,max:zero}, {center:zero,radius:1});
+
+import {
+  createCharacterControllerV1, type CharacterCollisionQuery,
+  type CharacterControllerConfig, type CharacterMovementFrame,
+} from "@plasius/gpu-physics/collision";
+import { createCharacterControllerV1 as fromBrowser } from "@plasius/gpu-physics/browser";
+import { createCharacterControllerV1 as fromRoot } from "@plasius/gpu-physics";
+
+const config: CharacterControllerConfig = {
+  schemaVersion: 1, radiusM: .4, heightM: 1.8, tileSizeM: 4,
+  fixedStepSeconds: .1, gravityMps2: 10, maxHorizontalSpeedMps: 12, maxFallSpeedMps: 40,
+};
+const query: CharacterCollisionQuery = {
+  schemaVersion: 1, revision: 0,
+  tiles: [{tx:0,tz:0,revision:0,quality:"coarse",colliders:[]}],
+};
+const controller = createCharacterControllerV1(config,[2,.9,2]);
+const movement: CharacterMovementFrame = controller.step({horizontalVelocityMps:[1,0]},query);
+const grounded: boolean = movement.grounded;
+void grounded;
+fromBrowser(config,[2,.9,2]);fromRoot(config,[2,.9,2]);
+// @ts-expect-error renderer meshes are not authoritative collision columns.
+controller.step({horizontalVelocityMps:[0,0]}, {...query,tiles:[{tx:0,tz:0,revision:0,quality:"visual",colliders:[]}]});
+// @ts-expect-error movement configuration has exactly two horizontal velocity components.
+controller.step({horizontalVelocityMps:[0,0,0]},query);
+// @ts-expect-error schema version is explicit and immutable.
+const unsupported: CharacterCollisionQuery = {...query,schemaVersion:2};
+void unsupported;

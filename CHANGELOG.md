@@ -8,6 +8,7 @@
 
 ## [Unreleased]
 
+- Add a versioned fixed-step upright capsule controller with authoritative streamed collision-column admission, continuous wall/floor collision and safe missing/stale revision holds (#51).
 - Add a separate portable solid PVOX bond-fracture settlement entry, with placement journal linkage, deterministic material fragments, exact mass ledger and derived centroid/inertia (#53).
 
 - **Added**
