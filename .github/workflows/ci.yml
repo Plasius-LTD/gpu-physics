@@ -97,19 +97,22 @@ jobs:
             exit 1
           }
 
-      - name: Install Codecov CLI
-        continue-on-error: true
-        run: python3 -m pip install --upgrade codecov-cli
-
+      # Same approved uploader as CD and package CI, pinned to codecov-action v4.
+      # The official standalone Linux CLI performs signed checksum verification;
+      # quarantined runners do not need pip, root, or modified host packages.
       - name: Upload coverage to Codecov
         continue-on-error: true
-        env:
-          CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
-        run: |
-          codecovcli --verbose upload-process --disable-search --fail-on-error \
-            -n "unittests-${GITHUB_RUN_ID}" \
-            -F unittests \
-            -f "$LCOV_FILE"
+        uses: codecov/codecov-action@b9fd7d16f6d7d1b5d2bec1a2887e65ceed900238 # v4
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: ${{ env.LCOV_FILE }}
+          disable_search: true
+          # Checkout already owns its workspace; never change persistent runner global Git trust.
+          disable_safe_directory: true
+          name: unittests-${{ github.run_id }}
+          flags: unittests
+          fail_ci_if_error: true
+          slug: ${{ github.repository }}
 
   # BEGIN PLASIUS PUBLIC ARTIFACT INTEGRITY JOB
   public_artifact_integrity:
