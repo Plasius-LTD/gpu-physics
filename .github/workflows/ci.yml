@@ -107,6 +107,8 @@ jobs:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: ${{ env.LCOV_FILE }}
           disable_search: true
+          # Checkout already owns its workspace; never change persistent runner global Git trust.
+          disable_safe_directory: true
           name: unittests-${{ github.run_id }}
           flags: unittests
           fail_ci_if_error: true

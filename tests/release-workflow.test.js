@@ -84,6 +84,7 @@ test("uploads only the mandatory lcov through the approved standalone Codecov ac
   assert.match(upload[1], /token: \$\{\{ secrets.CODECOV_TOKEN \}\}/u);
   assert.match(upload[1], /files: \$\{\{ env.LCOV_FILE \}\}/u);
   assert.match(upload[1], /disable_search: true/u);
+  assert.match(upload[1], /disable_safe_directory: true/u);
   assert.match(upload[1], /flags: unittests/u);
   assert.match(upload[1], /fail_ci_if_error: true/u);
   assert.match(upload[1], /slug: \$\{\{ github.repository \}\}/u);
