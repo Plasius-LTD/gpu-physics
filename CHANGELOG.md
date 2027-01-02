@@ -8,6 +8,20 @@
 
 ## [Unreleased]
 
+- **Added**
+  - (placeholder)
+
+- **Changed**
+  - (placeholder)
+
+- **Fixed**
+  - (placeholder)
+
+- **Security**
+  - (placeholder)
+
+## [0.3.0] - 2027-01-02
+
 - Add a versioned fixed-step upright capsule controller with authoritative streamed collision-column admission, continuous wall/floor collision and safe missing/stale revision holds (#51).
 - Add a separate portable solid PVOX bond-fracture settlement entry, with placement journal linkage, deterministic material fragments, exact mass ledger and derived centroid/inertia (#53).
 
@@ -384,3 +398,4 @@
 [0.1.19]: https://github.com/Plasius-LTD/gpu-physics/releases/tag/v0.1.19
 [0.1.20]: https://github.com/Plasius-LTD/gpu-physics/releases/tag/v0.1.20
 [0.2.0]: https://github.com/Plasius-LTD/gpu-physics/releases/tag/v0.2.0
+[0.3.0]: https://github.com/Plasius-LTD/gpu-physics/releases/tag/v0.3.0
