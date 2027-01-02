@@ -41,3 +41,12 @@ controller.step({horizontalVelocityMps:[0,0,0]},query);
 // @ts-expect-error schema version is explicit and immutable.
 const unsupported: CharacterCollisionQuery = {...query,schemaVersion:2};
 void unsupported;
+
+import { createOccupiedVoxelCapsuleColliderV1,type OccupiedVoxelCapsuleSweepV1 } from '@plasius/gpu-physics/collision';
+const occupied=createOccupiedVoxelCapsuleColliderV1({schemaVersion:1,centre:[.5,.5,.5],profiles:[{origin:[0,0,0],dimensions:[1,1,1],cellSize:1,occupied:[0]}]});
+const sweep:OccupiedVoxelCapsuleSweepV1={fromFoot:[-1,0,.5],toFoot:[1,0,.5],heightM:1.65,radiusM:.38,placement:{translation:[0,0,0],scale:1,yawRadians:0,mirrorZ:true},allowOverlappingOutwardRetreat:false};
+const blocked:boolean=occupied.sweep(sweep).blocked;void blocked;
+// @ts-expect-error A complete world-space foot coordinate is required.
+occupied.sweep({...sweep,fromFoot:[0,0]});
+// @ts-expect-error Version is explicit and immutable.
+createOccupiedVoxelCapsuleColliderV1({schemaVersion:2,centre:[0,0,0],profiles:[]});

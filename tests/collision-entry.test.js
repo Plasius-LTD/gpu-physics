@@ -45,3 +45,15 @@ test("built portable entrypoints exercise actual character traversal and stale/m
     assert.equal(resumed.tick,2);
   }
 });
+
+test('built ESM and CJS occupied voxel query share the same mirrored physical result and retreat policy', async () => {
+  const esm=await import('@plasius/gpu-physics/collision');
+  const cjs=createRequire(import.meta.url)('@plasius/gpu-physics/collision');
+  const receipts=[esm,cjs].map(api=>{
+    const collider=api.createOccupiedVoxelCapsuleColliderV1({schemaVersion:1,centre:[.5,.5,.5],profiles:[{origin:[0,0,0],dimensions:[1,1,1],cellSize:1,occupied:[0]}]});
+    const sweep=(fromFoot,toFoot)=>collider.sweep({fromFoot,toFoot,heightM:1.65,radiusM:.38,placement:{translation:[5,0,5],scale:2,yawRadians:0,mirrorZ:true},allowOverlappingOutwardRetreat:true});
+    return [sweep([4,0,4],[6,0,4]),sweep([6,0,4],[8,0,4]),sweep([4,0,1],[8,0,1])];
+  });
+  assert.deepEqual(receipts[0],receipts[1]);assert.deepEqual(receipts[0].map(v=>v.blocked),[true,false,false]);
+  assert.equal(receipts[0][1].legacyRetreat,true);
+});

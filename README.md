@@ -699,3 +699,20 @@ settlement. It does not compute break thresholds, impulses, dynamic body
 motions, material phase changes, canonical roots/patches or signatures, and
 does not publish or persist the result. The host retains the accepted
 operation history for durable replay. See [ADR-0011](docs/adrs/adr-0011-pvox-fracture-settlement.md).
+
+### Occupied voxel capsule contact
+
+`createOccupiedVoxelCapsuleColliderV1` from `@plasius/gpu-physics/collision`
+compiles a bounded, immutable union of independently validated occupied-cell
+profiles (`schemaVersion: 1`, local grid origin/dimensions, cell size, dense
+linear occupied indices). It checks a world-space upright capsule sweep using
+the same native physics sphere/AABB kernels, uniform scale, yaw and explicit
+mirrored-Z placement. The result reports blocked, actual positive initial
+overlap and the explicitly opted-in legacy retreat. Geometry and transform
+must come from trusted authoring/host data; neither renderer visibility nor a
+client contact claim establishes authority. Legacy retreat is strictly
+outward from the fixed local asset centre, only if already overlapping, and
+never authorizes a fresh incoming sweep or contact with any other object.
+No scheduler, GPU, permission or save mutation is performed by this pure
+portable query. The maximum single displacement is 16m; streaming callers
+must still admit known local occupancy and bound actual simulation steps.
