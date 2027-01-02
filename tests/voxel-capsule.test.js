@@ -31,3 +31,17 @@ test('unknown/unbounded geometry and invalid movement inputs reject before any r
  const collider=collision.createOccupiedVoxelCapsuleColliderV1(config);
  for(const r of [request([NaN,0,0],[0,0,1]),request([0,0,0],[1,0,1],{placement:tile({scale:0})}),request([0,0,0],[1,0,1],{placement:tile({mirrorZ:'yes'})}),request([0,0,0],[1,0,1],{heightM:.5}),request([0,0,0],[1,0,1],{allowOverlappingOutwardRetreat:'yes'}),request([0,0,0],[100,0,0])])assert.throws(()=>collider.sweep(r));
 });
+
+test('initial contact cannot tunnel through a clear opposite endpoint',()=>{
+ const collider=collision.createOccupiedVoxelCapsuleColliderV1({schemaVersion:1,centre:[.5,.5,.5],profiles:[{origin:[0,0,0],dimensions:[1,1,1],cellSize:1,occupied:[0]}]});
+ const sweep=(from,to,allowOverlappingOutwardRetreat=false)=>collider.sweep(request(from,to,{allowOverlappingOutwardRetreat}));
+ assert.equal(sweep([-.38,0,.5],[2,0,.5]).blocked,true);
+ assert.equal(sweep([-.38,0,.5],[-1,0,.5]).blocked,false);
+});
+test('legacy retreat cannot cross its centre even if the endpoint is farther outward',()=>{
+ const collider=collision.createOccupiedVoxelCapsuleColliderV1({schemaVersion:1,centre:[.5,.5,.5],profiles:[{origin:[0,0,0],dimensions:[1,1,1],cellSize:1,occupied:[0]}]});
+ const sweep=(from,to)=>collider.sweep(request(from,to,{allowOverlappingOutwardRetreat:true}));
+ assert.equal(sweep([.8,0,.5],[-1,0,.5]).blocked,true);
+ assert.equal(sweep([.8,0,.5],[2,0,.5]).legacyRetreat,true);
+ assert.equal(sweep([.5,0,.5],[2,0,.5]).legacyRetreat,true);
+});

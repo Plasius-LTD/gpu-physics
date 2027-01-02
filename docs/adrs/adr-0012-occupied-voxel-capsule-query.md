@@ -19,7 +19,7 @@ indices are traversed in bounded deterministic grid order.
 The optional host-selected legacy overlap policy is deliberately distinct from
 ADR 0010's stateful controller, which retains its existing overlapping-state
 reconciliation behavior. In this standalone query only a genuine positive
-initial overlap can permit strictly increasing local asset-centre separation;
+initial overlap can permit strictly increasing local asset-centre separation throughout the segment;
 aggregate cell penetration can have local minima on a discretized shell.
 Starting from clear cannot enable retreat. Contact with another collider must
 be tested independently, so retreat from one cannot authorize fresh entry
@@ -36,8 +36,13 @@ movement is bounded to 16 metres; actual host fixed steps should be smaller.
 No new dependencies or browser globals. Source requirements were red before
 the API existed. Direct tests cover exact occupied versus empty paths, overhead
 clearance, mirrored/rotated/scaled union, source immutability, invalid inputs,
-legacy outward-only escape and fresh reentry rejection. Built ESM and CJS
-exercise equivalent real contact/retreat receipts. Existing character traversal
-and fracture behavior are unchanged. Full package suite 201/201, strict TS,
+legacy outward-only escape and fresh reentry rejection. A contact at the initial surface may separate only if its departure dot
+product against the actual contact normal is nonnegative; a clear opposite
+endpoint cannot excuse an incoming-through-solid path. The legacy radial
+squared-distance derivative must be nonnegative at departure, guaranteeing
+monotonic separation over the whole segment rather than accepting an inward
+centre crossing. Both exact reported negatives were red before, then green.
+Built ESM and CJS exercise equivalent real contact/retreat receipts. Existing character traversal
+and fracture behavior are unchanged. Full package suite 203/203, strict TS,
 lint and public package verification passed locally; standard protected review
 and publication remain required.

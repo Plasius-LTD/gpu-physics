@@ -484,10 +484,15 @@ export function createOccupiedVoxelCapsuleColliderV1(config) {
               overlapsStart ||= (start?.penetration??0)>EPSILON;
               const swept=sweepSphereAabb({center:a,radius:rad},delta,box);
               // Touching contact that moves away is not positive penetration.
-              if(swept&&!(swept.startsInContact&&(start?.penetration??0)<=EPSILON&&!end))hit=true;
+              const separatingTouch = start && start.penetration<=EPSILON && !end && dot(delta,start.normal)>=0;
+              if(swept&&!(swept.startsInContact&&separatingTouch))hit=true;
             }
       }
-      const outward = overlapsStart && Math.hypot(b[0]-centre[0],b[2]-centre[2]) > Math.hypot(a[0]-centre[0],a[2]-centre[2])+EPSILON;
+      // The squared radial distance along a straight segment is convex.
+      // A nonnegative initial radial derivative certifies nondecreasing
+      // separation over the entire segment, not merely its endpoint.
+      const radialDeparture=(a[0]-centre[0])*delta[0]+(a[2]-centre[2])*delta[2];
+      const outward = overlapsStart && radialDeparture>=0 && Math.hypot(b[0]-centre[0],b[2]-centre[2]) > Math.hypot(a[0]-centre[0],a[2]-centre[2])+EPSILON;
       const legacyRetreat = hit && request.allowOverlappingOutwardRetreat && outward;
       return Object.freeze({blocked:hit&&!legacyRetreat,overlapsStart,legacyRetreat});
     },
