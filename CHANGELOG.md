@@ -9,6 +9,20 @@
 ## [Unreleased]
 
 - **Added**
+  - (placeholder)
+
+- **Changed**
+  - (placeholder)
+
+- **Fixed**
+  - (placeholder)
+
+- **Security**
+  - (placeholder)
+
+## [0.4.0] - 2027-01-02
+
+- **Added**
   - Versioned deterministic occupied-voxel capsule sweep shared by browser and authoritative host movement; verified occupancy unions, mirrored placements, explicit bounded legacy outward retreat (#29).
 
 - **Changed**
@@ -399,3 +413,4 @@
 [0.1.20]: https://github.com/Plasius-LTD/gpu-physics/releases/tag/v0.1.20
 [0.2.0]: https://github.com/Plasius-LTD/gpu-physics/releases/tag/v0.2.0
 [0.3.0]: https://github.com/Plasius-LTD/gpu-physics/releases/tag/v0.3.0
+[0.4.0]: https://github.com/Plasius-LTD/gpu-physics/releases/tag/v0.4.0
