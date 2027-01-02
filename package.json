@@ -37,13 +37,18 @@
       "import": "./dist/scenes.js",
       "require": "./dist/scenes.cjs"
     },
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./fracture": {
+      "types": "./src/fracture.d.ts",
+      "import": "./dist/fracture.js",
+      "require": "./dist/fracture.cjs"
+    }
   },
   "scripts": {
     "build": "tsup",
     "demo": "python3 -m http.server --directory ..",
-    "typecheck": "node --check src/index.js && node --check src/browser.js && node --check src/collision.js && npm run test:types",
-    "test:types": "tsc --noEmit --strict --module nodenext --target es2022 tests/types/collision-consumer.ts tests/types/scenes-consumer.ts",
+    "typecheck": "node --check src/index.js && node --check src/browser.js && node --check src/collision.js && node --check src/fracture.js && npm run test:types",
+    "test:types": "tsc --noEmit --strict --module nodenext --target es2022 tests/types/collision-consumer.ts tests/types/scenes-consumer.ts tests/types/fracture-consumer.ts",
     "audit:eslint": "eslint . --max-warnings=0",
     "audit:deps": "npm ls --all --omit=optional --omit=peer > /dev/null 2>&1 || true",
     "audit:npm": "npm audit --audit-level=high --omit=dev",

@@ -8,6 +8,8 @@
 
 ## [Unreleased]
 
+- Add a separate portable solid PVOX bond-fracture settlement entry, with placement journal linkage, deterministic material fragments, exact mass ledger and derived centroid/inertia (#53).
+
 - **Added**
   - (placeholder)
 

@@ -1,7 +1,7 @@
 import { defineConfig } from "tsup";
 
 const sharedConfig = {
-  entry: ["src/index.js", "src/browser.js", "src/collision.js", "src/scenes.js"],
+  entry: ["src/index.js", "src/browser.js", "src/collision.js", "src/scenes.js", "src/fracture.js"],
   target: "es2022",
   sourcemap: true,
 };
