@@ -24,3 +24,24 @@ test("published collision subpath works in ESM and CJS without browser globals",
     assert.equal(typeof api.integrateKinematic,"function");
   }
 });
+
+test("built portable entrypoints exercise actual character traversal and stale/missing admission", async () => {
+  const esm = await import("@plasius/gpu-physics/collision");
+  const cjs = createRequire(import.meta.url)("@plasius/gpu-physics/collision");
+  for (const api of [esm,cjs]) {
+    const controller=api.createCharacterControllerV1({
+      schemaVersion:1,radiusM:.4,heightM:1.8,tileSizeM:4,
+      fixedStepSeconds:.1,gravityMps2:10,maxHorizontalSpeedMps:12,maxFallSpeedMps:40,
+    },[3,.9,2]);
+    const tile=(tx,revision)=>({tx,tz:0,revision,quality:"detail",colliders:[{min:[tx*4,-1,0],max:[(tx+1)*4,0,4]}]});
+    const step=(revision,tiles)=>controller.step({horizontalVelocityMps:[10,0]},{schemaVersion:1,revision,tiles});
+    const first=step(0,[tile(0,0),tile(1,0)]);
+    assert.deepEqual(first.position,[4,.9,2]);
+    assert.equal(first.grounded,true);
+    assert.equal(step(1,[tile(0,1)]).status,"missing-collision");
+    assert.equal(step(0,[tile(0,0),tile(1,0)]).status,"stale-collision");
+    const resumed=step(1,[tile(0,1),tile(1,1)]);
+    assert.deepEqual(resumed.position,[5,.9,2]);
+    assert.equal(resumed.tick,2);
+  }
+});

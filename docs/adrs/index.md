@@ -9,3 +9,5 @@
 - [ADR-0007: Trusted Push Self-Hosted CI](./adr-0007-trusted-push-self-hosted-ci.md)
 - [ADR-0008: Portable spatial collision queries](./adr-0008-portable-spatial-collision-queries.md)
 - [ADR-0009 — Package-owned WebGPU qualification scenes](./adr-0009-webgpu-scenes.md)
+
+- [ADR-0010: Fixed-step streamed capsule controller](./adr-0010-streamed-capsule-controller.md)

@@ -8,6 +8,8 @@
 
 ## [Unreleased]
 
+- Add a versioned fixed-step upright capsule controller with authoritative streamed collision-column admission, continuous wall/floor collision and safe missing/stale revision holds (#51).
+
 - **Added**
   - (placeholder)
 
