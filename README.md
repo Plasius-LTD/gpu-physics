@@ -95,6 +95,54 @@ stay in coordinate bounds. Velocity is at most 100,000 units/s, acceleration
 out-of-bounds integrated state throws. Inputs are not mutated. Hosts choose a
 fixed step and own contact response, world scheduling and authority.
 
+### Deterministic streamed capsule traversal (V1)
+
+```js
+import { createCharacterControllerV1 } from '@plasius/gpu-physics/collision';
+
+const controller = createCharacterControllerV1({
+  schemaVersion: 1, radiusM: 0.4, heightM: 1.8, tileSizeM: 4,
+  fixedStepSeconds: 1 / 60, gravityMps2: 9.81,
+  maxHorizontalSpeedMps: 6, maxFallSpeedMps: 40,
+}, [2, 0.9, 2]);
+
+const frame = controller.step({ horizontalVelocityMps: [3, 0] }, {
+  schemaVersion: 1, revision: 0,
+  tiles: [{
+    tx: 0, tz: 0, revision: 0, quality: 'detail',
+    colliders: [{ min: [0, -1, 0], max: [4, 0, 4] }],
+  }],
+});
+```
+
+The capsule centre, velocity and tick are authoritative only for this portable
+fixed-step controller. The host supplies complete x/z collision columns from its
+world collision state (the Origin Shard's atlas uses 1,000m tiles; a finer
+collision grid can use a smaller configured size). Use continuous, unwrapped
+collision coordinates at world wrapping boundaries; this API does not choose
+atlas addresses or fetch data. A column covers its full configured horizontal
+footprint and all heights. Split/clip colliders to every intersected column as
+needed. Empty **present** columns certify known empty collision. Missing columns
+are unknown, not empty. Both detail and coarse columns must be authoritative
+collision data from the same revision, never visual LOD meshes.
+
+Every step checks the entire swept capsule footprint, and holds position,
+velocity and tick on missing or stale collision or newly overlapping geometry;
+blocked frames report no certified grounding. A valid newer snapshot with
+missing data advances the revision watermark, preventing delayed older retrieval
+from resuming motion. Query revisions may be reused while the world is unchanged
+and residency changes; geometry edits require a newer revision. Resume from
+the same safe state when current columns become available. A host must reconcile
+new geometry overlapping the actor; the controller does not teleport it.
+
+The first V1 slice is static AABB collision only: deterministic x-then-z
+horizontal movement, vertical gravity and terminal fall speed, continuous
+upright capsule sweeps, wall sliding, floor support, exact tangency and seam
+handling. It does not implement slopes, step-up, jumping, crouching, moving
+colliders, buoyancy/swimming or multiplayer authority. No GPU/renderer,
+ambient clock or save dependency. See [ADR-0010](docs/adrs/adr-0010-streamed-capsule-controller.md)
+for limits and evidence.
+
 See [collision design](docs/design/arcade-collisions.md) and
 [ADR-0008](docs/adrs/adr-0008-portable-spatial-collision-queries.md).
 

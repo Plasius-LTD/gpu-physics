@@ -187,3 +187,190 @@ export function integrateKinematic(state, acceleration, deltaSeconds) {
   vector(position, collisionLimits.maxCoordinate, "next position");
   return { position, velocity };
 }
+
+const CHARACTER_TILE_LIMIT = 256;
+const CHARACTER_COLLIDER_LIMIT = 4096;
+
+/**
+ * First fixed-step upright capsule reference for streamed world traversal.
+ * The host supplies authoritative, complete collision columns, not visual
+ * geometry. No renderer, clock, retrieval, or world generation is involved.
+ * @param {import("./collision.js").CharacterControllerConfig} config
+ * @param {import("./collision.js").CollisionVector3} initialCenter
+ * @returns {import("./collision.js").CharacterControllerV1}
+ */
+export function createCharacterControllerV1(config, initialCenter) {
+  record(config, "character configuration");
+  if (config.schemaVersion !== 1) throw new Error("Character configuration schemaVersion must be 1.");
+  const radius = number(config.radiusM, 2, "radiusM", .01);
+  const height = number(config.heightM, 5, "heightM", radius * 2);
+  const tileSize = number(config.tileSizeM, 1000, "tileSizeM", 1);
+  const dt = number(config.fixedStepSeconds, collisionLimits.maxStepSeconds, "fixedStepSeconds", 1/120);
+  const gravity = number(config.gravityMps2, 100, "gravityMps2", .01);
+  const maxSpeed = number(config.maxHorizontalSpeedMps, 100, "maxHorizontalSpeedMps", .01);
+  const maxFallSpeed = number(config.maxFallSpeedMps, 1000, "maxFallSpeedMps", .01);
+  const halfSpan = height / 2 - radius;
+  const coordinateLimit = collisionLimits.maxCoordinate;
+  vector(initialCenter, coordinateLimit, "initialCenter");
+  for (const [axis, extent] of [[0,radius],[1,height/2],[2,radius]]) {
+    number(initialCenter[axis]-extent, coordinateLimit, "initial capsule min");
+    number(initialCenter[axis]+extent, coordinateLimit, "initial capsule max");
+  }
+  let position = [...initialCenter];
+  /** @type {number[]} */
+  let velocity = [0, 0, 0];
+  let tick = 0;
+  /** @type {number | null} */
+  let collisionRevision = null;
+  /** @type {import("./collision.js").CharacterMovementFrame["status"]} */
+  let status = "ready";
+  /** @type {import("./collision.js").CharacterMovementFrame["collisionQuality"]} */
+  let collisionQuality = null;
+  let grounded = false;
+  const snapshot = () => ({
+    schemaVersion: 1, tick, collisionRevision, status, collisionQuality,
+    position: [...position], velocity: [...velocity], grounded,
+  });
+  const blocked = (reason, revision) => {
+    collisionRevision = revision;
+    status = reason;
+    collisionQuality = null;
+    grounded = false;
+    return snapshot();
+  };
+
+  /** Validate and index the whole snapshot before changing authoritative state. */
+  function collisionColumns(query) {
+    if (!Array.isArray(query.tiles) || query.tiles.length > CHARACTER_TILE_LIMIT)
+      throw new RangeError("Character collision snapshot exceeds 256 columns.");
+    const columns = new Map();
+    let colliderCount = 0;
+    for (const tile of query.tiles) {
+      record(tile, "collision column");
+      if (tile.revision !== query.revision) throw new Error("Collision column revision must match the snapshot revision.");
+      if (!Number.isSafeInteger(tile.tx) || !Number.isSafeInteger(tile.tz))
+        throw new TypeError("Character collision column coordinates must be safe integers.");
+      const x = number(tile.tx * tileSize, coordinateLimit, "column min x");
+      const z = number(tile.tz * tileSize, coordinateLimit, "column min z");
+      const maxX = number(x + tileSize, coordinateLimit, "column max x");
+      const maxZ = number(z + tileSize, coordinateLimit, "column max z");
+      const key = `${tile.tx}:${tile.tz}`;
+      if (columns.has(key)) throw new Error("Duplicate character collision column.");
+      if (tile.quality !== "detail" && tile.quality !== "coarse")
+        throw new TypeError("Collision columns must contain authoritative detail or coarse collision.");
+      if (!Array.isArray(tile.colliders) || colliderCount + tile.colliders.length > CHARACTER_COLLIDER_LIMIT)
+        throw new RangeError("Character collision snapshot exceeds 4096 colliders.");
+      colliderCount += tile.colliders.length;
+      const colliders = tile.colliders.map(collider => {
+        box(collider);
+        if (collider.min[0] < x || collider.max[0] > maxX || collider.min[2] < z || collider.max[2] > maxZ)
+          throw new RangeError("Collision AABB must be contained in its authoritative column footprint.");
+        // Minkowski sum: the upright capsule's central line segment expands
+        // the stationary box vertically; the existing exact sphere/box query
+        // then supplies capsule contact time and normal without a new kernel.
+        const expanded = {
+          min: [collider.min[0], collider.min[1] - halfSpan, collider.min[2]],
+          max: [collider.max[0], collider.max[1] + halfSpan, collider.max[2]],
+        };
+        box(expanded);
+        return expanded;
+      });
+      columns.set(key, { quality: tile.quality, colliders });
+    }
+    return columns;
+  }
+
+  function sweepAxis(center, displacement, colliders) {
+    const axis = displacement.findIndex(component => component !== 0);
+    if (axis === -1) return { position: [...center], contacted: false, supporting: false };
+    let time = 1;
+    let contacted = false;
+    let supporting = false;
+    for (const collider of colliders) {
+      // Along an axis the perpendicular separation never changes. If the
+      // perpendicular distance is already the radius, this path can only
+      // graze the expanded box. This also handles the small nonzero normal
+      // component created by rounded-corner arithmetic at flat tile seams.
+      // Real overlaps exceeding the shared collision tolerance still sweep.
+      const perpendicular = center.map((value, i) => i === axis ? 0 :
+        value - clamp(value, collider.min[i], collider.max[i]));
+      if (Math.hypot(...perpendicular) >= radius - EPSILON) continue;
+      const contact = sweepSphereAabb({ center, radius }, displacement, collider);
+      if (!contact || dot(displacement, contact.normal) >= 0) continue;
+      // Ignore separating contacts. Resolve true opposing contacts at earliest TOI.
+      if (contact.time < time) {
+        time = contact.time;
+        supporting = false;
+      }
+      if (contact.time === time) {
+        contacted = true;
+        supporting ||= contact.normal[1] >= .5;
+      }
+    }
+    return { position: at(center, displacement, time), contacted, supporting };
+  }
+
+  return {
+    getSnapshot: snapshot,
+    step(input, query) {
+      record(input, "character input");
+      if (!Array.isArray(input.horizontalVelocityMps) || input.horizontalVelocityMps.length !== 2)
+        throw new TypeError("Character horizontalVelocityMps must contain two components.");
+      const [vx, vz] = input.horizontalVelocityMps;
+      number(vx, maxSpeed, "character x velocity"); number(vz, maxSpeed, "character z velocity");
+      if (Math.hypot(vx, vz) > maxSpeed + EPSILON)
+        throw new RangeError("Character horizontal speed exceeds configuration.");
+      record(query, "collision query");
+      if (query.schemaVersion !== 1 || !Number.isSafeInteger(query.revision) || query.revision < 0)
+        throw new RangeError("Character collision query requires schemaVersion 1 and a nonnegative safe integer revision.");
+      if (collisionRevision !== null && query.revision < collisionRevision)
+        return blocked("stale-collision", collisionRevision);
+
+      const columns = collisionColumns(query);
+      const vy = Math.max(-maxFallSpeed, velocity[1] - gravity * dt);
+      const displacement = [vx * dt, vy * dt, vz * dt];
+      const target = at(position, displacement, 1);
+      // The rectangular swept footprint conservatively contains the x-then-z
+      // motion path and the entire capsule radius even if a wall stops an axis.
+      const minTileX = Math.floor(number(Math.min(position[0], target[0])-radius, coordinateLimit, "sweep min x")/tileSize);
+      const maxTileX = Math.floor(number(Math.max(position[0], target[0])+radius, coordinateLimit, "sweep max x")/tileSize);
+      const minTileZ = Math.floor(number(Math.min(position[2], target[2])-radius, coordinateLimit, "sweep min z")/tileSize);
+      const maxTileZ = Math.floor(number(Math.max(position[2], target[2])+radius, coordinateLimit, "sweep max z")/tileSize);
+      number(Math.min(position[1],target[1])-height/2, coordinateLimit, "sweep min y");
+      number(Math.max(position[1],target[1])+height/2, coordinateLimit, "sweep max y");
+      if ((maxTileX-minTileX+1)*(maxTileZ-minTileZ+1)>CHARACTER_TILE_LIMIT)
+        throw new RangeError("Character swept footprint exceeds collision column budget.");
+      const colliders = [];
+      let coarse = false;
+      for(let tx=minTileX;tx<=maxTileX;tx++) {
+        for(let tz=minTileZ;tz<=maxTileZ;tz++) {
+          const column = columns.get(`${tx}:${tz}`);
+          if (!column) return blocked("missing-collision", query.revision);
+          coarse ||= column.quality === "coarse";
+          for (const collider of column.colliders) colliders.push(collider);
+        }
+      }
+      // An edit may introduce geometry intersecting a previously safe actor.
+      // Stop rather than choosing an unbounded depenetration direction or
+      // falsely declaring support; the authoritative host must reconcile it.
+      for (const collider of colliders) {
+        const contact = intersectSphereAabb({ center: position, radius }, collider);
+        if (contact && contact.penetration > EPSILON)
+          return blocked("overlapping-collision", query.revision);
+      }
+
+      const horizontalX = sweepAxis(position,[displacement[0],0,0],colliders);
+      const horizontalZ = sweepAxis(horizontalX.position,[0,0,displacement[2]],colliders);
+      const vertical = sweepAxis(horizontalZ.position,[0,displacement[1],0],colliders);
+      // All validation and queries completed; commit one deterministic step.
+      position = vertical.position;
+      velocity = [horizontalX.contacted ? 0 : vx, vertical.contacted ? 0 : vy, horizontalZ.contacted ? 0 : vz];
+      grounded = vertical.contacted && vertical.supporting;
+      collisionRevision = query.revision;
+      collisionQuality = coarse ? "coarse" : "detail";
+      status = "advanced";
+      tick++;
+      return snapshot();
+    },
+  };
+}
